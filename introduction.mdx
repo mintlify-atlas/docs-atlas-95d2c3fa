@@ -1,0 +1,50 @@
+---
+title: "Introduction"
+description: "A Python library for working with Screaming Frog SEO Spider crawl data programmatically."
+keywords: ["screamingfrog", "seo", "crawl", "spider", "python", "duckdb", "derby"]
+---
+
+`screamingfrog` is a Python library that lets you query, analyse, and diff Screaming Frog SEO Spider crawl data without leaving your code editor. Instead of manually exporting CSVs from the Spider UI, you load a crawl file directly and get a full query API over all 628 mapped export surfaces.
+
+<Note>
+  This library is in **public alpha**. As of the current release, 601 of 628 tabs are fully mapped and 15,490 of 15,589 fields are mapped. The API may change between minor versions. See [Known limitations](#known-limitations) below.
+</Note>
+
+## Key features
+
+- **Zero-export workflows** — query `.dbseospider` crawls directly via Apache Derby without touching the SF UI.
+- **628 mapped export surfaces** — access every tab and report Screaming Frog exposes, including internal pages, links, response codes, titles, hreflang, redirects, and more.
+- **DuckDB analytics layer** — DB-backed crawls auto-promote to a fast DuckDB sidecar cache. Run column projections, filters, and aggregations without round-tripping through Derby.
+- **Ergonomic page and link views** — `crawl.pages()`, `crawl.links("in")`, and `crawl.section("/blog")` give you typed, chainable views without needing to know tab names.
+- **Crawl diff** — compare two crawls with `crawl.compare(old)` and get structured status, title, redirect, and field-level change sets.
+- **Audit helpers** — one-call reports for broken links, orphan pages, redirect chains, canonical issues, hreflang issues, title/meta gaps, and indexability.
+- **Raw SQL escape hatch** — `crawl.sql(...)` and `crawl.query(...)` give direct access to the Derby or DuckDB engine for custom queries.
+- **CLI wrapper** — start crawls and export tabs from Python via `start_crawl()` and `export_crawl()`.
+- **Config patching** — build and apply `.seospiderconfig` patches for custom search rules, JavaScript extractors, and crawl settings.
+
+## Supported crawl sources
+
+| Source | Description |
+|---|---|
+| `.dbseospider` | Derby-backed DB crawl. Primary source for all query features. Auto-promoted to DuckDB by default. |
+| `.seospider` | Standard SF crawl file. Converts to a DB-backed workflow or exports via CLI. |
+| CSV directory | Export folder from the SF UI. Full tab coverage via file-backed views. |
+| SQLite (`.db`) | Lightweight SQLite export. Supports a focused set of high-value tabs. |
+| DuckDB (`.duckdb`) | Pre-built analytics cache. Fastest query path; multiple crawls per file via namespaces. |
+
+## Known limitations
+
+- Title and meta-description pixel-width filters are not yet implemented.
+- Some hreflang edge cases (incorrect language-code) do not have exact Derby parity.
+- `.seospider` conversion requires a local Screaming Frog CLI install.
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install from PyPI, set up Java for Derby support, and configure environment variables.
+  </Card>
+  <Card title="Quickstart" icon="bolt" href="/quickstart">
+    Load a crawl, filter 404 pages, and run your first audit report in under five minutes.
+  </Card>
+</CardGroup>

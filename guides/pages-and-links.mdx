@@ -1,0 +1,257 @@
+---
+title: "Pages & links"
+description: "Query pages and links with ergonomic high-level views — filter, project, iterate, and export to pandas or polars."
+keywords: ["pages", "links", "PageView", "LinkView", "InternalView", "crawl.pages", "crawl.links", "crawl.internal", "crawl.section", "crawl.summary", "inlinks", "outlinks"]
+---
+
+The `crawl.pages()`, `crawl.internal`, and `crawl.links()` views give you typed, chainable access to crawl data without needing to know tab names. Each view supports filtering, projection, iteration, and export to pandas or polars.
+
+## Pages
+
+<Tabs>
+  <Tab title="crawl.pages()">
+    `crawl.pages()` returns a `PageView` over the full internal page model. You can filter by any mapped field, narrow the columns with `.select()`, and collect results as a list of dicts.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # All 404 pages
+    pages_404 = crawl.pages().filter(status_code=404).collect()
+
+    # Narrow projection — only fetch the columns you need
+    lightweight = (
+        crawl.pages()
+        .select("Address", "Status Code", "Title 1")
+        .collect()
+    )
+
+    # Combine select and filter (either order works)
+    broken_titles = (
+        crawl.pages()
+        .select("Address", "Status Code", "Title 1")
+        .filter(status_code=404)
+        .collect()
+    )
+    ```
+
+    <Tip>
+      `.select()` avoids materializing wide `internal_all` rows. On a lean DuckDB cache, a projected read goes through the narrow `internal_common` helper relation or the prewarmed Derby source — no full-table scan.
+    </Tip>
+
+    `PageView` method summary:
+
+    | Method | Returns | Description |
+    |---|---|---|
+    | `.filter(**kwargs)` | `PageView` | Filter rows by field name or snake\_case equivalent |
+    | `.select(*fields)` | `ProjectedPageView` | Project to a subset of columns |
+    | `.search(term, fields=None)` | `SearchRowView` | Full-text search across fields |
+    | `.count()` | `int` | Number of matching rows |
+    | `.first()` | `dict \| None` | First matching row |
+    | `.collect()` | `list[dict]` | All matching rows |
+    | `.to_pandas()` | `DataFrame` | pandas DataFrame (requires pandas) |
+    | `.to_polars()` | `DataFrame` | polars DataFrame (requires polars) |
+  </Tab>
+
+  <Tab title="crawl.internal">
+    `crawl.internal` is a typed `InternalView` that returns `InternalPage` model objects instead of raw dicts. It supports the same filter, count, collect, and iteration interface.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Iterate 404 pages with typed access
+    for page in crawl.internal.filter(status_code=404):
+        print(page.address)
+
+    # Collect into a list of InternalPage objects
+    pages = crawl.internal.filter(status_code=404).collect()
+
+    # Count matching pages
+    n = crawl.internal.filter(status_code=404).count()
+
+    # First match
+    first = crawl.internal.filter(status_code=404).first()
+
+    # Export to pandas
+    df = crawl.internal.filter(status_code=404).to_pandas()
+    ```
+
+    Derby-backed `crawl.internal` materializes computed mapped fields like `Indexability` and `Indexability Status`, so filter expressions work against those derived columns too.
+
+    `InternalView` method summary:
+
+    | Method | Returns | Description |
+    |---|---|---|
+    | `.filter(**kwargs)` | `InternalView` | Filter by any mapped field |
+    | `.search(term, fields=None)` | `SearchInternalView` | Full-text search |
+    | `.count()` | `int` | Count matching pages |
+    | `.first()` | `InternalPage \| None` | First matching page |
+    | `.collect()` | `list[InternalPage]` | All matching pages |
+    | `.to_pandas()` | `DataFrame` | pandas DataFrame |
+    | `.to_polars()` | `DataFrame` | polars DataFrame |
+
+    <Note>
+      `InternalPage` fields mirror the Screaming Frog Internal export schema. Key fields include `address`, `status_code`, `title_1`, `meta_description`, `indexability`, `indexability_status`, `word_count`, `h1_1`, `canonical_link_element_1`, and more. Use `crawl.tab_columns("internal_all")` for the full column list.
+    </Note>
+  </Tab>
+</Tabs>
+
+## Links
+
+<Tabs>
+  <Tab title="crawl.links()">
+    `crawl.links(direction)` returns a `LinkView` for sitewide inlinks or outlinks. Pass `"in"` for inlinks and `"out"` for outlinks.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # All nofollow inlinks
+    nofollow = crawl.links("in").filter(rel="nofollow").collect()
+
+    # Broken pages with source URLs — narrow projection
+    broken_inlinks = (
+        crawl.links("in")
+        .select("Source", "Address", "Status Code")
+        .filter(status_code=404)
+        .collect()
+    )
+
+    # All outlinks from the crawl
+    outlinks = crawl.links("out").collect()
+
+    # Iterate directly
+    for row in crawl.links("in").filter(status_code=404):
+        print(row["Source"], "->", row["Address"])
+    ```
+
+    `LinkView` method summary:
+
+    | Method | Returns | Description |
+    |---|---|---|
+    | `.filter(**kwargs)` | `LinkView` | Filter by field name |
+    | `.select(*fields)` | `ProjectedLinkView` | Project to a subset of columns |
+    | `.search(term, fields=None)` | `SearchRowView` | Full-text search |
+    | `.count()` | `int` | Number of matching rows |
+    | `.first()` | `dict \| None` | First matching row |
+    | `.collect()` | `list[dict]` | All matching rows |
+    | `.to_pandas()` | `DataFrame` | pandas DataFrame |
+    | `.to_polars()` | `DataFrame` | polars DataFrame |
+
+    <Tip>
+      `.select()` on a `LinkView` projects through the narrow `links_core` helper relation, so lightweight link queries avoid materializing the full `all_inlinks` or `all_outlinks` tabs on a lean DuckDB cache.
+    </Tip>
+  </Tab>
+
+  <Tab title="crawl.inlinks() / crawl.outlinks()">
+    For per-URL link iteration on Derby-backed crawls, use `crawl.inlinks(url)` and `crawl.outlinks(url)`. These yield `Link` objects directly from Derby.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Iterate inlinks for a specific page
+    for link in crawl.inlinks("https://example.com/page"):
+        if link.data.get("NoFollow"):
+            print(link.source, "->", link.destination, link.data.get("Rel"))
+
+    # Iterate outlinks for a specific page
+    for link in crawl.outlinks("https://example.com/page"):
+        print(link.destination)
+    ```
+
+    <Note>
+      `crawl.inlinks()` and `crawl.outlinks()` are Derby-only. They are not available on CSV or pure SQLite backends. On a DuckDB-backed crawl, they fall back to the prewarmed Derby source or narrow cached link relations automatically.
+    </Note>
+  </Tab>
+</Tabs>
+
+## Section scoping
+
+`crawl.section(prefix)` scopes all subsequent queries to URLs that start with the given path or URL prefix. It returns a `CrawlSection` object that exposes the same `pages()`, `links()`, and `tab()` interface.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Pages under /blog only
+blog_pages = crawl.section("/blog").pages().collect()
+
+# Outlinks from /blog pages
+blog_outlinks = crawl.section("/blog").links("out").collect()
+
+# Any tab, scoped to /blog
+blog_inlinks = crawl.section("/blog").tab("all_inlinks").collect()
+
+# Combine section with a filter
+blog_404 = crawl.section("/blog").pages().filter(status_code=404).collect()
+```
+
+<Tip>
+  Pass a full URL prefix (e.g. `"https://example.com/blog"`) when you want host-specific scoping across a multi-domain crawl.
+</Tip>
+
+`CrawlSection` exposes:
+
+| Method | Returns | Description |
+|---|---|---|
+| `.pages()` | `ScopedRowView` | Pages scoped to the prefix |
+| `.links(direction="out")` | `ScopedRowView` | Links scoped to the prefix |
+| `.tab(name, fields=None)` | `ScopedRowView` | Any named tab scoped to the prefix |
+
+## Crawl summary
+
+`crawl.summary()` returns a dict of core crawl counts. It is fast on cold DuckDB caches because it reads from the internal model directly rather than materializing wide tab data.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+summary = crawl.summary()
+print(summary)
+# {
+#   "total_urls": 12543,
+#   "internal": 9821,
+#   "external": 2722,
+#   ...
+# }
+```
+
+<Note>
+  Issue-family totals and chain counts in `summary()` are `None` on a lean DuckDB cache until those tab families are materialized. Core counts (total URLs, internal, external) are always populated.
+</Note>
+
+## Available tab names
+
+`crawl.tabs` lists all tab names available on the current backend. Use this to discover what you can pass to `crawl.tab()`.
+
+```python
+crawl = Crawl.load("./crawl.dbseospider")
+print(crawl.tabs)
+```
+
+See [Tab access](/guides/tab-access) for the full tab access API.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Tab access" icon="table" href="/guides/tab-access">
+    Access any of the 628 mapped Screaming Frog export tabs by name, with GUI filters and metadata helpers.
+  </Card>
+  <Card title="Search & filters" icon="magnifying-glass" href="/guides/search-and-filters">
+    Full-text search, field filters, GUI filters, and combined section + filter + search patterns.
+  </Card>
+  <Card title="DuckDB analytics" icon="database" href="/guides/duckdb-analytics">
+    Fast columnar queries, multi-crawl namespaces, and cold-cache behavior.
+  </Card>
+  <Card title="Audit helpers" icon="triangle-exclamation" href="/guides/audit-helpers">
+    One-call broken-link, orphan-page, canonical, hreflang, and redirect reports.
+  </Card>
+</CardGroup>

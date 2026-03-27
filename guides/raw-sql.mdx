@@ -1,0 +1,197 @@
+---
+title: "Raw SQL & query builder"
+description: "Escape hatches for direct Derby/SQLite SQL access and the chainable query builder."
+keywords: ["raw SQL", "query builder", "Derby", "SQLite", "APP.URLS", "QueryView", "sql passthrough", "escape hatch", "advanced queries"]
+---
+
+Mapped fields are stable and documented. Raw access is an escape hatch for advanced users who need immediate access to Derby or SQLite columns before a mapping is available, or who want to express queries that the high-level API does not expose.
+
+<Warning>
+  `crawl.raw()`, `crawl.sql()`, and `crawl.query()` are only supported on Derby and SQLite backends. They are not available on CSV or CLI export backends.
+</Warning>
+
+## crawl.raw(table)
+
+Iterates every row in a Derby or SQLite table as a plain `dict`. Column names are the native database column names — not the mapped field names used by the high-level API.
+
+```python
+crawl.raw(table: str) -> Iterator[dict[str, Any]]
+```
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider", csv_fallback=False)
+
+for row in crawl.raw("APP.URLS"):
+    print(row["ENCODED_URL"], row["RESPONSE_CODE"])
+```
+
+<Note>
+  Pass the fully qualified table name including schema, e.g. `"APP.URLS"` or `"APP.LINKS"`. Raw column names may vary between Screaming Frog versions.
+</Note>
+
+## crawl.sql(query, params=None)
+
+Runs an arbitrary SQL string against the Derby or SQLite engine and yields each result row as a `dict`. Parameterized queries use `?` placeholders and a list of values.
+
+```python
+crawl.sql(
+    query: str,
+    params: list[Any] | None = None,
+) -> Iterator[dict[str, Any]]
+```
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider", csv_fallback=False)
+
+for row in crawl.sql(
+    "SELECT ENCODED_URL, RESPONSE_CODE FROM APP.URLS WHERE RESPONSE_CODE >= ?",
+    [400],
+):
+    print(row)
+```
+
+Always prefer parameterized queries over string interpolation to avoid injection and quoting issues.
+
+## crawl.query(schema, table) — chainable query builder
+
+`crawl.query()` returns a `QueryView` that builds a SQL statement incrementally. Each method returns `self`, so calls can be chained.
+
+```python
+crawl.query(schema: str, table: str) -> QueryView
+```
+
+### QueryView methods
+
+| Method | Description |
+|---|---|
+| `.select(*columns)` | Restrict which columns to return |
+| `.where(sql_fragment, *params)` | Add a `WHERE` clause; repeat to `AND` conditions |
+| `.group_by(*columns)` | Add a `GROUP BY` clause |
+| `.having(sql_fragment, *params)` | Add a `HAVING` clause |
+| `.order_by(*columns)` | Add an `ORDER BY` clause; pass direction inline (e.g. `"RESPONSE_CODE DESC"`) |
+| `.limit(n)` | Limit the number of returned rows |
+| `.collect()` | Execute and return `list[dict[str, Any]]` |
+| `.first()` | Execute and return the first row, or `None` |
+| `.to_pandas()` | Execute and return a pandas `DataFrame` (requires pandas) |
+| `.to_polars()` | Execute and return a polars `DataFrame` (requires polars) |
+| `.to_sql()` | Return the generated `(sql_string, params)` tuple without executing |
+
+### Example
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider", csv_fallback=False)
+
+rows = (
+    crawl.query("APP", "URLS")
+    .select("ENCODED_URL", "RESPONSE_CODE", "TITLE_1")
+    .where("RESPONSE_CODE >= ?", 400)
+    .order_by("RESPONSE_CODE DESC", "ENCODED_URL ASC")
+    .limit(100)
+    .collect()
+)
+
+for row in rows:
+    print(row["RESPONSE_CODE"], row["ENCODED_URL"])
+```
+
+### Inspecting generated SQL
+
+Call `.to_sql()` to preview the query that will be sent to the database:
+
+```python
+view = (
+    crawl.query("APP", "URLS")
+    .select("ENCODED_URL", "RESPONSE_CODE")
+    .where("RESPONSE_CODE >= ?", 400)
+    .limit(50)
+)
+
+sql, params = view.to_sql()
+print(sql)
+# SELECT ENCODED_URL, RESPONSE_CODE FROM APP.URLS WHERE RESPONSE_CODE >= ? FETCH FIRST 50 ROWS ONLY
+print(params)
+# [400]
+```
+
+### Aggregation example
+
+```python
+rows = (
+    crawl.query("APP", "URLS")
+    .select("RESPONSE_CODE", "COUNT(*) AS url_count")
+    .group_by("RESPONSE_CODE")
+    .having("COUNT(*) > ?", 10)
+    .order_by("url_count DESC")
+    .collect()
+)
+```
+
+## Common Derby table names
+
+| Table | Contents |
+|---|---|
+| `APP.URLS` | One row per crawled URL; includes response code, title, status, canonical, etc. |
+| `APP.LINKS` | One row per link found during the crawl; includes source, destination, and rel attributes |
+
+<Note>
+  Additional tables exist in the Derby schema. Use a Derby tool or `crawl.sql("SELECT TABLENAME FROM SYS.SYSTABLES WHERE SCHEMANAME = 'APP'")` to list them. Column names and table structure may differ between Screaming Frog versions.
+</Note>
+
+## DuckDB query path
+
+When you load a `.dbseospider` with the default DuckDB backend, `crawl.query()` routes through the DuckDB cache rather than Derby directly. Use `dbseospider_backend="derby"` if you need to query Derby columns that are not yet exported to DuckDB:
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider", dbseospider_backend="derby", csv_fallback=False)
+
+for row in crawl.raw("APP.URLS"):
+    print(row["ENCODED_URL"])
+```
+
+## Dataframe export
+
+All `QueryView` terminal methods support pandas and polars:
+
+```python
+import pandas as pd
+
+df = (
+    crawl.query("APP", "URLS")
+    .select("ENCODED_URL", "RESPONSE_CODE")
+    .where("RESPONSE_CODE >= ?", 400)
+    .to_pandas()
+)
+
+print(df.head())
+```
+
+## Limitations
+
+- `raw()`, `sql()`, and `query()` are **not supported** on CSV or CLI export backends. They raise an error if called on those backends.
+- Raw column names are native database names and may differ across Screaming Frog versions.
+- Derby SQL uses a subset of SQL-92; some modern SQL syntax is not supported.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Tab access" icon="table" href="/guides/tab-access">
+    Access any of the 628 mapped Screaming Frog export tabs by name using the high-level API.
+  </Card>
+  <Card title="DuckDB analytics" icon="database" href="/guides/duckdb-analytics">
+    Fast columnar queries, multi-crawl namespaces, and cold-cache behavior.
+  </Card>
+  <Card title="Search and filters" icon="magnifying-glass" href="/guides/search-and-filters">
+    Full-text search and GUI filter shortcuts across tabs and views.
+  </Card>
+  <Card title="API reference" icon="code" href="/api/crawl">
+    Complete method signatures for `crawl.raw()`, `crawl.sql()`, and `crawl.query()`.
+  </Card>
+</CardGroup>

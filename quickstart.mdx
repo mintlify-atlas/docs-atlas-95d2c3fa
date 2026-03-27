@@ -1,80 +1,127 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Load a crawl, query pages, and run an audit report in under five minutes."
+keywords: ["quickstart", "getting started", "crawl", "404", "broken links", "audit"]
 ---
 
-## Get started in three steps
+This guide walks you from a fresh install to a working crawl query in five steps.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Install the package">
+    ```bash
+    pip install screamingfrog
+    ```
 
-### Step 1: Set up your local environment
+    Derby support and DuckDB are included. For `.dbseospider` workflows you also need a Java runtime — see the [Java runtime setup](/installation#java-runtime-setup) section in the installation guide.
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Load a crawl">
+    Pass a path to any supported crawl source. The example below loads a `.dbseospider` file, which auto-promotes to a DuckDB-backed cache:
 
-### Step 2: Deploy your changes
+    ```python
+    from screamingfrog import Crawl
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    crawl = Crawl.load("./crawl.dbseospider")
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    Other sources work the same way:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```python
+    # CSV exports directory
+    crawl = Crawl.load("./exports")
 
-### Step 3: Go live
+    # SQLite database
+    crawl = Crawl.load("./crawl.db")
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    # DuckDB analytics cache (fastest)
+    crawl = Crawl.load("./crawl.duckdb")
+
+    # Standard .seospider file (converts to DB-backed workflow)
+    crawl = Crawl.load("./crawl.seospider")
+    ```
+
+    See [Loading crawls](/guides/loading-crawls) for the full set of options including `.seospider` conversion backends and `list_crawls()`.
+  </Step>
+
+  <Step title="Filter 404 pages">
+    Use `crawl.pages()` for a sitewide page view. Chain `.filter()` to narrow results, then call `.collect()` to get a list:
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    pages_404 = crawl.pages().filter(status_code=404).collect()
+
+    for page in pages_404:
+        print(page["Address"], page["Status Code"])
+    ```
+
+    You can also iterate the `crawl.internal` view directly:
+
+    ```python
+    for page in crawl.internal.filter(status_code=404):
+        print(page.address)
+    ```
+
+    See [Pages and links](/guides/pages-and-links) for `select()`, `search()`, section scoping, and link views.
+  </Step>
+
+  <Step title="Get a crawl summary">
+    `crawl.summary()` returns core crawl counts without materialising any heavy tabs:
+
+    ```python
+    summary = crawl.summary()
+    print(summary)
+    ```
+
+    Core counts (total URLs, internal, external, response code breakdown) are always populated. Issue-family and chain totals appear as `None` on a lean DuckDB cache until those tab families are materialised.
+  </Step>
+
+  <Step title="Run a broken-links audit">
+    Call `broken_links_report()` to get broken internal URLs with inlink counts and sampled source pages:
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    broken = crawl.broken_links_report()
+
+    for row in broken:
+        print(row["Address"], row["Inlinks"])
+    ```
+
+    Other one-call audit helpers follow the same pattern:
+
+    ```python
+    # Pages with missing or duplicate titles / meta descriptions
+    title_issues = crawl.title_meta_audit()
+
+    # Non-indexable pages with the fields that explain why
+    non_indexable = crawl.indexability_audit()
+
+    # Redirect chains with 3 or more hops
+    chains = crawl.redirect_chain_report(min_hops=3)
+    ```
+
+    See [Audit helpers](/guides/audit-helpers) for the full report list.
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Loading crawls" icon="folder-open" href="/guides/loading-crawls">
+    All loader options: `.seospider` conversion, DB crawl IDs, `list_crawls()`, and DuckDB namespaces.
+  </Card>
+  <Card title="DuckDB analytics" icon="database" href="/guides/duckdb-analytics">
+    Export and query DuckDB caches, namespace multiple crawls, and run cold-cache workflows.
+  </Card>
+  <Card title="Pages and links" icon="link" href="/guides/pages-and-links">
+    Ergonomic page and link views, section scoping, and column projections.
+  </Card>
+  <Card title="Audit helpers" icon="magnifying-glass" href="/guides/audit-helpers">
+    One-call broken-link, orphan-page, canonical, hreflang, and redirect reports.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

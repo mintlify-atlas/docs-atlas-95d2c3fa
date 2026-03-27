@@ -1,0 +1,122 @@
+---
+title: "Installation"
+description: "Install screamingfrog, set up a Java runtime for Derby support, and configure optional environment variables."
+keywords: ["install", "pip", "java", "derby", "duckdb", "JAVA_HOME"]
+---
+
+## Install from PyPI
+
+The recommended install. Derby support (`.dbseospider`), DuckDB export, and `.seospiderconfig` writing are all included in the base package.
+
+```bash
+pip install screamingfrog
+```
+
+## Other install options
+
+<CodeGroup>
+
+```bash Latest main branch
+pip install "git+https://github.com/Amaculus/screaming-frog-api.git@main"
+```
+
+```bash Development install
+pip install -e .[dev]
+```
+
+</CodeGroup>
+
+Use the `main` branch install when you need a fix or feature not yet published to PyPI. Use the development install when contributing to the library.
+
+## Dependencies
+
+The following packages are installed automatically with the base install:
+
+| Package | Purpose |
+|---|---|
+| `duckdb>=1.5.0` | DuckDB analytics engine and export cache |
+| `jaydebeapi>=1.2.3` | JDBC bridge for Derby connectivity |
+| `JPype1>=1.5.0` | JVM bridge required by jaydebeapi |
+| `sf-config-builder>=0.1.6` | `.seospiderconfig` patching backend |
+
+## Java runtime setup
+
+Derby (`.dbseospider`) queries require a Java runtime. The Derby jars ship with the package (Apache Derby 10.17.1.0), but `java` itself must be available on your system.
+
+<Warning>
+  If Java is not found, Derby loads raise:
+
+  ```
+  RuntimeError: Java runtime not found. Set JAVA_HOME or add java to PATH.
+  ```
+</Warning>
+
+<Steps>
+  <Step title="Check whether Java is already available">
+    ```bash
+    java -version
+    ```
+
+    If this prints a version string, Java is installed. You can skip the remaining steps.
+  </Step>
+
+  <Step title="Use the Screaming Frog desktop JRE (if SF is installed)">
+    <Tip>
+      If Screaming Frog SEO Spider desktop is installed, `screamingfrog` automatically checks these paths before raising an error:
+
+      - `C:\Program Files (x86)\Screaming Frog SEO Spider\jre`
+      - `C:\Program Files\Screaming Frog SEO Spider\jre`
+
+      No extra configuration is needed if SF desktop is present.
+    </Tip>
+  </Step>
+
+  <Step title="Install a JRE/JDK and set JAVA_HOME">
+    Download and install a JRE or JDK (Java 11 or later recommended), then point `JAVA_HOME` at your install.
+
+    **Windows (PowerShell):**
+
+    ```powershell
+    $env:JAVA_HOME = "C:\Program Files\Java\jdk-21"
+    $env:Path = "$env:JAVA_HOME\bin;$env:Path"
+    ```
+
+    **macOS / Linux (bash/zsh):**
+
+    ```bash
+    export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
+    export PATH="$JAVA_HOME/bin:$PATH"
+    ```
+
+    Add these lines to your shell profile (`.bashrc`, `.zshrc`, etc.) to make them permanent.
+  </Step>
+</Steps>
+
+### Bundled Derby jars
+
+Apache Derby 10.17.1.0 jars are bundled at `screamingfrog/vendor/derby/`. Third-party notices are in `screamingfrog/vendor/derby/NOTICE`. You only need to set `DERBY_JAR` if you want to override the bundled jars with a different Derby install.
+
+## Environment variables
+
+| Variable | Purpose | Required |
+|---|---|---|
+| `JAVA_HOME` | Java installation root. Checked before `PATH`. | Only if Java is not on `PATH` and SF desktop is absent |
+| `DERBY_JAR` | Override the bundled Derby jar path. | No — bundled jars are used by default |
+| `SCREAMINGFROG_CLI` | Path to the `ScreamingFrogSEOSpiderLauncher` executable. | Only if CLI is not in a standard install location |
+| `SCREAMINGFROG_MAPPING` | Override the default `schemas/mapping.json` tab mapping file. | No |
+
+## Optional extras
+
+All dependencies are included in the base install. The optional extras exist for environments where you want only a subset of dependencies:
+
+```bash
+pip install "screamingfrog[derby]"    # jaydebeapi + JPype1 only
+pip install "screamingfrog[config]"   # sf-config-builder only
+pip install "screamingfrog[duckdb]"   # duckdb only
+pip install "screamingfrog[alpha]"    # all runtime dependencies
+```
+
+## Requirements
+
+- Python 3.10 or later
+- Java 11 or later (for `.dbseospider` / Derby workflows only)

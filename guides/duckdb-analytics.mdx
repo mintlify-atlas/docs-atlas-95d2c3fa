@@ -1,0 +1,236 @@
+---
+title: "DuckDB analytics"
+description: "Use DuckDB as the analysis layer for fast, columnar queries over Screaming Frog crawl data."
+keywords: ["duckdb", "analytics", "export_duckdb", "namespace", "cold cache", "fast queries", "columnar"]
+---
+
+DuckDB is the default analysis engine for all DB-backed crawl workflows. It provides fast, columnar queries without requiring Java after the initial export.
+
+## Why DuckDB
+
+- **No Java after export.** Derby (the crawl source-of-truth) requires a JVM. Once exported to DuckDB, all queries run in-process with no Java dependency.
+- **Columnar storage.** Wide page projections and link scans run faster against DuckDB's columnar format than against Derby's row-oriented JDBC engine.
+- **Multi-crawl files.** A single `.duckdb` file can hold multiple crawls under separate namespaces — useful for portfolio or client comparisons.
+- **Auto-promotion.** `.dbseospider`, `.seospider`, and DB crawl ID loaders all create a DuckDB sidecar cache automatically on first load.
+
+## Exporting to DuckDB
+
+Call `crawl.export_duckdb()` to write the current crawl into a DuckDB analytics cache.
+
+```python
+from screamingfrog import Crawl
+
+# Load Derby source directly (skip auto-promotion)
+derby_crawl = Crawl.load("./crawl.dbseospider", dbseospider_backend="derby", csv_fallback=False)
+
+# Export to DuckDB
+derby_crawl.export_duckdb("./crawl.duckdb", if_exists="auto")
+```
+
+The `export_duckdb()` method accepts:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `path` | required | Output `.duckdb` file path |
+| `tables` | `None` | Specific Derby tables to export (raw table names) |
+| `tabs` | `None` | Specific mapped tabs to export; pass `"all"` for every mapped tab |
+| `if_exists` | `"replace"` | `"replace"` always rebuilds; `"auto"` rebuilds only when Derby source changed |
+| `source_label` | `None` | Label stored with the cache for fingerprint tracking |
+| `namespace` | `None` | Namespace key for multi-crawl files |
+
+You can also export directly from a DB crawl ID without loading the crawl first:
+
+```python
+from screamingfrog.db.duckdb import export_duckdb_from_db_id
+
+export_duckdb_from_db_id(
+    "138edb21-61d0-41cd-9e9b-725b592a471c",
+    "./crawl.duckdb",
+    tabs="all",
+    if_exists="auto",
+)
+```
+
+### Materializing all tabs
+
+By default, the initial DuckDB cache is lean — only the tables needed for the operations you actually perform are written. To pre-materialize every currently mapped tab in one shot, pass `tabs="all"`:
+
+```python
+derby_crawl.export_duckdb("./crawl.duckdb", tabs="all", if_exists="replace")
+```
+
+Or set `duckdb_tabs="all"` when loading:
+
+```python
+crawl = Crawl.load(
+    "138edb21-61d0-41cd-9e9b-725b592a471c",
+    source_type="db_id",
+    db_id_backend="duckdb",
+    duckdb_path="./crawl.duckdb",
+    duckdb_tabs="all",
+)
+```
+
+## Loading a DuckDB cache
+
+```python
+from screamingfrog import Crawl
+
+fast = Crawl.load("./crawl.duckdb")
+
+# Named loader
+fast = Crawl.from_duckdb("./crawl.duckdb")
+```
+
+Once loaded from `.duckdb`, no Java runtime is required for any query.
+
+## Multi-crawl namespaces
+
+A single `.duckdb` file can store multiple crawls under separate namespace keys. This is useful for comparing crawls side-by-side or managing a portfolio of client sites.
+
+```python
+from screamingfrog import Crawl
+
+# Export two crawls into one file
+derby_crawl_a.export_duckdb("./portfolio.duckdb", namespace="client-a", if_exists="auto")
+derby_crawl_b.export_duckdb("./portfolio.duckdb", namespace="client-b", if_exists="auto")
+
+# List namespaces in a file
+namespaces = Crawl.duckdb_namespaces("./portfolio.duckdb")
+print(namespaces)  # ["client-a", "client-b"]
+
+# Load a specific namespace
+client_a = Crawl.from_duckdb("./portfolio.duckdb", namespace="client-a")
+client_b = Crawl.from_duckdb("./portfolio.duckdb", namespace="client-b")
+```
+
+<Note>
+  When writing multiple crawls into the same file, use `if_exists="auto"` to avoid overwriting an existing namespace that has not changed.
+</Note>
+
+## Fast query patterns
+
+Once loaded from DuckDB, the full query API is available with columnar performance:
+
+```python
+from screamingfrog import Crawl
+
+fast = Crawl.load("./crawl.duckdb")
+
+# Filter pages by status code
+pages_404 = fast.pages().filter(status_code=404).collect()
+
+# Narrow projection — only fetch the columns you need
+lightweight = fast.pages().select("Address", "Status Code", "Title 1").collect()
+
+# Filter projected pages
+broken_lightweight = (
+    fast.pages()
+    .select("Address", "Status Code", "Title 1")
+    .filter(status_code=404)
+    .collect()
+)
+
+# Inlink view — broken pages with their source URLs
+broken_inlinks = (
+    fast.links("in")
+    .select("Source", "Address", "Status Code")
+    .filter(status_code=404)
+    .collect()
+)
+
+# Full-text search across page fields
+matching_pages = fast.search("canonical", fields=["Address", "Title 1"]).collect()
+
+# Raw DuckDB query via the query builder
+rows = (
+    fast.query("APP", "URLS")
+    .select("ENCODED_URL", "RESPONSE_CODE")
+    .where("RESPONSE_CODE >= ?", 400)
+    .collect()
+)
+```
+
+See [Pages and links](/guides/pages-and-links) for the full view API, and [Raw SQL](/guides/raw-sql) for the query builder and SQL passthrough.
+
+## Cold-cache behavior
+
+When you first load a DuckDB-backed crawl, the cache may be lean (newly created sidecar with minimal relations). The library uses several strategies to avoid unnecessary materialization:
+
+<AccordionGroup>
+  <Accordion title="Sidecar cache and lazy Derby source">
+    The initial load creates a small sidecar `.duckdb` file and keeps Derby prewarmed as a lazy source backend. Queries that can be served from the lean cache or directly from Derby skip any DuckDB export round-trip.
+  </Accordion>
+
+  <Accordion title="Narrow helper relations">
+    When DuckDB needs cached subsets, it materializes narrow helper relations (`internal_common`, `links_core`) rather than forcing full `internal_all` or `all_inlinks` exports. This keeps first-use lightweight workflows fast.
+
+    - `crawl.pages().select(...)` projects through `internal_common` or the Derby source backend.
+    - `crawl.links(...).select(...)` projects through `links_core`.
+    - Cold-cache projected reads prefer one-shot source-backed projections before writing helper relations into DuckDB.
+  </Accordion>
+
+  <Accordion title="Source-backend fallback">
+    Generic `crawl.tab()` and `crawl.tab_columns()` calls fall back to the prewarmed Derby source when a tab is not yet cached. Graph workflows (`broken_links_report`, `broken_inlinks_report`, `nofollow_inlinks_report`) can also execute directly from Derby on a cold cache.
+  </Accordion>
+
+  <Accordion title="Crawl diff on cold caches">
+    `compare()` uses a DuckDB-first projection path that only pulls the internal fields required for diffing, so crawl diffs do not trigger full `internal_all` exports on lean caches.
+  </Accordion>
+
+  <Accordion title="summary() on cold caches">
+    `crawl.summary()` keeps core crawl counts fast. Issue-family and chain totals return as `None` until those tab families are materialized — no silent full-table scan.
+  </Accordion>
+</AccordionGroup>
+
+### Forcing full materialization
+
+If you want every tab available immediately (no lazy fallback), export with `tabs="all"` before loading:
+
+```python
+derby_crawl = Crawl.load("./crawl.dbseospider", dbseospider_backend="derby", csv_fallback=False)
+derby_crawl.export_duckdb("./crawl.duckdb", tabs="all", if_exists="replace")
+
+full = Crawl.load("./crawl.duckdb")
+```
+
+## DuckDB cache lifecycle
+
+<Steps>
+  <Step title="First load">
+    `Crawl.load("./crawl.dbseospider")` creates a lean sidecar `.duckdb` file next to the `.dbseospider`. Derby is kept alive as the lazy source backend.
+  </Step>
+
+  <Step title="Subsequent loads (same process)">
+    The Derby backend is reused from an in-process cache keyed on the crawl fingerprint, so reopening the same crawl avoids paying the Derby startup cost again.
+  </Step>
+
+  <Step title="Source change detection">
+    `duckdb_if_exists="auto"` (the default) compares a fingerprint of the Derby source against what was recorded in the DuckDB cache. If they differ, the cache is rebuilt. If they match, the existing cache is reused.
+  </Step>
+
+  <Step title="Manual refresh">
+    Pass `duckdb_if_exists="replace"` to force a full cache rebuild regardless of the fingerprint:
+
+    ```python
+    crawl = Crawl.load("./crawl.dbseospider", duckdb_if_exists="replace")
+    ```
+  </Step>
+</Steps>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Loading crawls" icon="folder-open" href="/guides/loading-crawls">
+    All loader options including `.seospider` conversion, DB crawl IDs, and DuckDB keyword arguments.
+  </Card>
+  <Card title="Pages and links" icon="link" href="/guides/pages-and-links">
+    Ergonomic page and link views, section scoping, and column projections.
+  </Card>
+  <Card title="Raw SQL" icon="code" href="/guides/raw-sql">
+    Query builder and SQL passthrough for advanced DuckDB and Derby queries.
+  </Card>
+  <Card title="Audit helpers" icon="magnifying-glass" href="/guides/audit-helpers">
+    One-call broken-link, orphan-page, canonical, hreflang, and redirect reports.
+  </Card>
+</CardGroup>

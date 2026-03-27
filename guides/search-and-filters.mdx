@@ -1,0 +1,278 @@
+---
+title: "Search & filters"
+description: "Full-text search and column filters across crawl data — sitewide, per-view, and scoped to a URL section."
+keywords: ["search", "filter", "gui filter", "case sensitive", "select", "projection", "SearchRowView", "crawl.search", "PageView", "LinkView", "TabView"]
+---
+
+Every view in the `screamingfrog` API supports field-level filtering, GUI filter presets, and full-text search. Filters chain fluently and compose with `.select()` projections, section scoping, and terminal methods like `.count()`, `.first()`, `.collect()`, `.to_pandas()`, and `.to_polars()`.
+
+## Sitewide text search
+
+`crawl.search()` runs a full-text search across all internal pages. Pass `fields` to restrict the search to specific columns.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Search all fields for "canonical"
+results = crawl.search("canonical").collect()
+
+# Restrict to specific columns
+results = crawl.search("canonical", fields=["Address", "Title 1"]).collect()
+
+# Iterate results directly
+for row in crawl.search("blog", fields=["Address"]):
+    print(row["Address"])
+```
+
+`crawl.search()` returns a `SearchRowView`. All terminal methods are available:
+
+| Method | Description |
+|---|---|
+| `.count()` | Number of matching rows |
+| `.first()` | First matching row |
+| `.collect()` | All matching rows as a list of dicts |
+| `.to_pandas()` | pandas DataFrame |
+| `.to_polars()` | polars DataFrame |
+
+## Field filters
+
+Every view (`PageView`, `InternalView`, `LinkView`, `TabView`) accepts keyword filters on `.filter()`. Use the Screaming Frog column name or its snake\_case equivalent.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Filter pages by status code
+pages_404 = crawl.pages().filter(status_code=404).collect()
+
+# Filter inlinks by rel attribute
+nofollow = crawl.links("in").filter(rel="nofollow").collect()
+
+# Filter a tab by column value
+redirects = crawl.tab("response_codes_all").filter(status_code="301").collect()
+```
+
+Filters accept both the original column name (`"Status Code"`) and its snake\_case form (`status_code`). Values are compared as-is; cast to the appropriate type if needed.
+
+## GUI filters
+
+For tabs that expose Screaming Frog's built-in GUI filter presets, pass `gui=` with the preset name. Use `crawl.tab_filters(name)` to list available preset names for a tab.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Pages with a missing title
+for row in crawl.tab("page_titles").filter(gui="Missing"):
+    print(row["Address"], row["Title 1"])
+
+# Multiple GUI filters at once
+rows = (
+    crawl.tab("page_titles")
+    .filter(gui_filters=["Missing", "Duplicate"])
+    .collect()
+)
+
+# Discover available GUI filter names
+print(crawl.tab_filters("Page Titles"))
+```
+
+<Note>
+  GUI filters are available on `TabView` only (via `crawl.tab()`). They are not available on `PageView`, `InternalView`, or `LinkView`. For exact GUI filter parity, use CSV exports — Derby natively supports many presets, but pixel-width filters are not yet implemented.
+</Note>
+
+## Search on views
+
+In addition to sitewide `crawl.search()`, every view type exposes its own `.search()` method.
+
+<Tabs>
+  <Tab title="TabView">
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Search within a tab
+    rows = (
+        crawl.tab("page_titles")
+        .search("product", fields=["Title 1"])
+        .collect()
+    )
+
+    # Search and filter together
+    rows = (
+        crawl.tab("response_codes_all")
+        .filter(status_code="404")
+        .search("blog", fields=["Address"])
+        .collect()
+    )
+    ```
+  </Tab>
+
+  <Tab title="LinkView">
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Search inlinks by Follow field
+    nofollow = (
+        crawl.links("in")
+        .search("nofollow", fields=["Follow"])
+        .collect()
+    )
+
+    # Combine with a column filter
+    rows = (
+        crawl.links("in")
+        .filter(status_code=404)
+        .search("blog", fields=["Address"])
+        .collect()
+    )
+    ```
+  </Tab>
+
+  <Tab title="InternalView">
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Search across all internal page fields
+    results = crawl.internal.search("canonical").collect()
+
+    # Restrict to specific fields
+    results = (
+        crawl.internal
+        .search("blog", fields=["Address", "Title 1"])
+        .collect()
+    )
+    ```
+  </Tab>
+</Tabs>
+
+## Case sensitivity
+
+All search methods default to `case_sensitive=False`. Pass `case_sensitive=True` to enable exact-case matching.
+
+```python
+# Default: case-insensitive
+results = crawl.search("Canonical").collect()
+
+# Case-sensitive match
+results = crawl.search("Canonical", case_sensitive=True).collect()
+```
+
+## Column projections
+
+Use `.select()` on `PageView` and `LinkView` to project only the columns you need. This avoids materializing wide tab rows and is especially important on lean DuckDB caches.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Project page columns
+lightweight = (
+    crawl.pages()
+    .select("Address", "Status Code", "Title 1")
+    .collect()
+)
+
+# Project link columns
+broken_inlinks = (
+    crawl.links("in")
+    .select("Source", "Address", "Status Code")
+    .filter(status_code=404)
+    .collect()
+)
+```
+
+`.select()` returns a `ProjectedPageView` or `ProjectedLinkView`. Both support the full chain of `.filter()`, `.search()`, `.count()`, `.first()`, `.collect()`, `.to_pandas()`, and `.to_polars()`.
+
+### Filter then select vs. select then filter
+
+Both orders are valid and produce the same results. The library pushes the projection down to the source backend regardless of order.
+
+```python
+# filter → select
+result = crawl.pages().filter(status_code=404).select("Address", "Title 1").collect()
+
+# select → filter (same output)
+result = crawl.pages().select("Address", "Title 1").filter(status_code=404).collect()
+```
+
+## Combined patterns
+
+Section scoping, field filters, and search compose freely.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Blog section — 404 pages only
+blog_404 = (
+    crawl.section("/blog")
+    .pages()
+    .filter(status_code=404)
+    .collect()
+)
+
+# Blog section — search within the section
+blog_results = (
+    crawl.section("/blog")
+    .pages()
+    .search("review", fields=["Title 1"])
+    .collect()
+)
+
+# Section + tab + filter
+blog_inlinks_404 = (
+    crawl.section("/blog")
+    .tab("all_inlinks")
+    .filter(status_code="404")
+    .collect()
+)
+
+# Projected link search across sitewide inlinks
+nofollow_blog = (
+    crawl.links("in")
+    .select("Source", "Address", "Follow")
+    .search("nofollow", fields=["Follow"])
+    .collect()
+)
+```
+
+## Terminal methods
+
+All view types share the same terminal interface:
+
+| Method | Returns | Description |
+|---|---|---|
+| `.count()` | `int` | Number of rows matching current filters |
+| `.first()` | `dict \| InternalPage \| None` | First matching row |
+| `.collect()` | `list` | All matching rows |
+| `.to_pandas()` | `DataFrame` | pandas DataFrame (requires pandas) |
+| `.to_polars()` | `DataFrame` | polars DataFrame (requires polars) |
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Pages & links" icon="link" href="/guides/pages-and-links">
+    Typed page and link views with section scoping and projections.
+  </Card>
+  <Card title="Tab access" icon="table" href="/guides/tab-access">
+    Access any of the 628 mapped tabs with GUI filter presets and metadata helpers.
+  </Card>
+  <Card title="DuckDB analytics" icon="database" href="/guides/duckdb-analytics">
+    Fast columnar queries and multi-crawl namespaces.
+  </Card>
+  <Card title="Raw SQL" icon="code" href="/guides/raw-sql">
+    Query builder and SQL passthrough for advanced Derby and DuckDB queries.
+  </Card>
+</CardGroup>

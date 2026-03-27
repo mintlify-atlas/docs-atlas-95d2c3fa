@@ -1,0 +1,366 @@
+---
+title: "CLI Module"
+description: "Reference for screamingfrog.cli — functions to drive the Screaming Frog CLI from Python."
+keywords: ["export_crawl", "start_crawl", "run_cli", "resolve_cli_path", "ensure_storage_mode", "resolve_spider_config", "SCREAMINGFROG_CLI", "CLI wrapper"]
+---
+
+The `screamingfrog.cli` module wraps the Screaming Frog SEO Spider CLI executable. Use it to start new crawls, export data from existing crawl files, or run arbitrary CLI arguments from Python.
+
+```python
+from screamingfrog.cli import export_crawl, start_crawl, run_cli
+
+# Or import via the top-level package
+from screamingfrog import export_crawl, start_crawl, run_cli
+```
+
+<Info>
+  The CLI wrapper requires Screaming Frog SEO Spider to be installed locally. Set the `SCREAMINGFROG_CLI` environment variable if the executable is not in a standard install path. See [CLI wrapper](/guides/cli-wrapper) for a full usage guide.
+</Info>
+
+---
+
+## `export_crawl()`
+
+Export crawl data from an existing `.seospider` or `.dbseospider` file using the CLI `--load-crawl` flag. Returns the export directory path.
+
+```python
+export_crawl(
+    load_target,
+    export_dir=None,
+    *,
+    cli_path=None,
+    export_tabs=None,
+    bulk_exports=None,
+    save_reports=None,
+    export_format="csv",
+    headless=True,
+    overwrite=True,
+    force=False,
+    export_profile=None,
+) -> Path
+```
+
+<ParamField path="load_target" type="string" required>
+  Path to the crawl file to load. Accepts `.seospider` and `.dbseospider` paths.
+</ParamField>
+
+<ParamField path="export_dir" type="string">
+  Directory to write exports into. If omitted, a temporary directory is created automatically.
+</ParamField>
+
+<ParamField path="cli_path" type="string">
+  Explicit path to the CLI executable. Falls back to the `SCREAMINGFROG_CLI` environment variable and then to standard install locations.
+</ParamField>
+
+<ParamField path="export_tabs" type="string[]" default="['Internal:All']">
+  List of tab names to export, using the Screaming Frog tab format (e.g. `"Internal:All"`, `"Page Titles:Missing"`). Defaults to `["Internal:All"]`.
+</ParamField>
+
+<ParamField path="bulk_exports" type="string[]">
+  List of bulk export names to request via `--bulk-export`.
+</ParamField>
+
+<ParamField path="save_reports" type="string[]">
+  List of report names to save via `--save-report`.
+</ParamField>
+
+<ParamField path="export_format" type="string" default="csv">
+  Output format passed to `--export-format`. Defaults to `"csv"`.
+</ParamField>
+
+<ParamField path="headless" type="boolean" default="true">
+  Run in headless mode. Recommended for scripted use.
+</ParamField>
+
+<ParamField path="overwrite" type="boolean" default="true">
+  Pass `--overwrite` to replace existing export files.
+</ParamField>
+
+<ParamField path="force" type="boolean" default="false">
+  Re-run the export even if `internal_all.csv` already exists in `export_dir`. When `false`, the function returns early if exports are already present.
+</ParamField>
+
+<ParamField path="export_profile" type="string">
+  Use a bundled export profile. Pass `"kitchen_sink"` to export all tabs and bulk exports captured from the Screaming Frog UI. When set, overrides `export_tabs` and `bulk_exports` if they are not also provided.
+</ParamField>
+
+```python
+from screamingfrog import export_crawl
+
+# Export specific tabs from an existing crawl file
+export_crawl(
+    "./crawl.seospider",
+    "./exports",
+    export_tabs=["Internal:All", "Page Titles:Missing"],
+)
+
+# Use the kitchen-sink profile for a full export
+export_crawl(
+    "./crawl.seospider",
+    "./exports_full",
+    export_profile="kitchen_sink",
+)
+```
+
+---
+
+## `start_crawl()`
+
+Start a new crawl from a URL using the CLI `--crawl` flag. Returns the completed subprocess result.
+
+```python
+start_crawl(
+    start_url,
+    output_dir,
+    *,
+    cli_path=None,
+    config=None,
+    auth_config=None,
+    export_tabs=None,
+    bulk_exports=None,
+    save_reports=None,
+    export_format="csv",
+    headless=True,
+    overwrite=True,
+    save_crawl=False,
+    timestamped_output=False,
+    task_name=None,
+    project_name=None,
+    extra_args=None,
+) -> subprocess.CompletedProcess[str]
+```
+
+<ParamField path="start_url" type="string" required>
+  Start URL for the crawl (e.g. `"https://example.com"`).
+</ParamField>
+
+<ParamField path="output_dir" type="string" required>
+  Directory to write crawl output and exports into. Created automatically if it does not exist.
+</ParamField>
+
+<ParamField path="cli_path" type="string">
+  Explicit path to the CLI executable.
+</ParamField>
+
+<ParamField path="config" type="string">
+  Path to a `.seospiderconfig` file to use for this crawl, passed as `--config`.
+</ParamField>
+
+<ParamField path="auth_config" type="string">
+  Path to an authentication config file, passed as `--auth-config`.
+</ParamField>
+
+<ParamField path="export_tabs" type="string[]">
+  Tabs to export after crawling. Uses the Screaming Frog tab format (e.g. `"Internal:All"`).
+</ParamField>
+
+<ParamField path="bulk_exports" type="string[]">
+  Bulk export names to request via `--bulk-export`.
+</ParamField>
+
+<ParamField path="save_reports" type="string[]">
+  Report names to save via `--save-report`.
+</ParamField>
+
+<ParamField path="export_format" type="string" default="csv">
+  Output format passed to `--export-format`. Defaults to `"csv"`.
+</ParamField>
+
+<ParamField path="headless" type="boolean" default="true">
+  Run in headless mode.
+</ParamField>
+
+<ParamField path="overwrite" type="boolean" default="true">
+  Pass `--overwrite` to replace existing files.
+</ParamField>
+
+<ParamField path="save_crawl" type="boolean" default="false">
+  Pass `--save-crawl` to save the crawl as a `.seospider` file after it completes.
+</ParamField>
+
+<ParamField path="timestamped_output" type="boolean" default="false">
+  Pass `--timestamped-output` to add a timestamp to the output folder name.
+</ParamField>
+
+<ParamField path="task_name" type="string">
+  Task name passed to `--task-name`.
+</ParamField>
+
+<ParamField path="project_name" type="string">
+  Project name passed to `--project-name`.
+</ParamField>
+
+<ParamField path="extra_args" type="string[]">
+  Additional raw CLI arguments appended to the command.
+</ParamField>
+
+```python
+from screamingfrog import start_crawl
+
+# Start a crawl and export the internal tab
+start_crawl(
+    "https://example.com",
+    "./out",
+    save_crawl=True,
+    export_tabs=["Internal:All", "Response Codes:All"],
+)
+
+# Use a custom config file
+start_crawl(
+    "https://example.com",
+    "./out",
+    config="./alpha.seospiderconfig",
+    save_crawl=True,
+)
+```
+
+---
+
+## `run_cli()`
+
+Run the Screaming Frog CLI with arbitrary arguments. If `args` does not already begin with the CLI executable path, it is prepended automatically. Returns the completed subprocess result.
+
+```python
+run_cli(
+    args,
+    *,
+    cli_path=None,
+    check=True,
+) -> subprocess.CompletedProcess[str]
+```
+
+<ParamField path="args" type="string[]" required>
+  CLI argument list. The executable path is prepended automatically if not already present.
+</ParamField>
+
+<ParamField path="cli_path" type="string">
+  Explicit path to the CLI executable.
+</ParamField>
+
+<ParamField path="check" type="boolean" default="true">
+  Raise `RuntimeError` if the CLI exits with a non-zero return code. Set to `false` to capture failures without raising.
+</ParamField>
+
+```python
+from screamingfrog.cli import run_cli
+
+result = run_cli(["--version"])
+print(result.stdout)
+
+# Capture failures without raising
+result = run_cli(["--crawl", "https://example.com", "--output-folder", "./out"], check=False)
+if result.returncode != 0:
+    print("CLI failed:", result.stderr)
+```
+
+---
+
+## `resolve_cli_path()`
+
+Resolve the Screaming Frog CLI executable path using the same resolution order used by `export_crawl()` and `start_crawl()`. Returns the resolved `Path`.
+
+```python
+resolve_cli_path(cli_path=None) -> Path
+```
+
+<ParamField path="cli_path" type="string">
+  Explicit path to check first. If provided and the path exists, it is returned immediately.
+</ParamField>
+
+Resolution order:
+
+1. `cli_path` argument (if provided and exists)
+2. `SCREAMINGFROG_CLI` environment variable
+3. Standard OS install paths (Windows `Program Files`, macOS `/Applications`, Linux `/usr/bin`)
+4. `which` / `PATH` lookup
+
+Raises `RuntimeError` if no executable is found.
+
+```python
+from screamingfrog.cli import resolve_cli_path
+
+path = resolve_cli_path()
+print(path)
+# /usr/bin/screamingfrogseospider
+```
+
+<Tip>
+  Set `SCREAMINGFROG_CLI` in your environment when the executable is installed in a non-standard location:
+
+  ```bash
+  export SCREAMINGFROG_CLI="/opt/screamingfrog/ScreamingFrogSEOSpiderCli"
+  ```
+</Tip>
+
+---
+
+## `ensure_storage_mode()`
+
+Context manager that temporarily sets `storage.mode` in `spider.config` for the duration of the `with` block, then restores the original value. Used internally by packaging helpers to ensure DB-mode crawl output. Yields the resolved config `Path`.
+
+```python
+ensure_storage_mode(
+    mode="DB",
+    *,
+    config_path=None,
+) -> ContextManager[Path]
+```
+
+<ParamField path="mode" type="string" default="DB">
+  Storage mode value to write (e.g. `"DB"` or `"CSV"`).
+</ParamField>
+
+<ParamField path="config_path" type="string">
+  Explicit path to `spider.config`. Falls back to `SCREAMINGFROG_SPIDER_CONFIG`, then `~/.ScreamingFrogSEOSpider/spider.config`, then the Windows `APPDATA` path.
+</ParamField>
+
+```python
+from screamingfrog.cli import ensure_storage_mode, run_cli
+
+with ensure_storage_mode("DB") as config_path:
+    print("Config at:", config_path)
+    run_cli(["--crawl", "https://example.com", "--output-folder", "./out", "--save-crawl"])
+# spider.config is restored to its original value here
+```
+
+<Warning>
+  This context manager writes to `spider.config` on disk. If the process is interrupted, the config may be left in the modified state. The file is always restored in the `finally` block under normal operation.
+</Warning>
+
+---
+
+## `resolve_spider_config()`
+
+Resolve the path to the Screaming Frog `spider.config` file. Returns a `Path` regardless of whether the file exists. Used internally by `ensure_storage_mode()`.
+
+```python
+resolve_spider_config(config_path=None) -> Path
+```
+
+<ParamField path="config_path" type="string">
+  Explicit path to check first.
+</ParamField>
+
+Resolution order:
+
+1. `config_path` argument (if provided and exists)
+2. `SCREAMINGFROG_SPIDER_CONFIG` environment variable
+3. `~/.ScreamingFrogSEOSpider/spider.config`
+4. `%APPDATA%\ScreamingFrogSEOSpider\spider.config` (Windows only)
+
+```python
+from screamingfrog.cli import resolve_spider_config
+
+path = resolve_spider_config()
+print(path)
+# /home/user/.ScreamingFrogSEOSpider/spider.config
+```
+
+---
+
+## Environment variables
+
+| Variable | Description |
+|---|---|
+| `SCREAMINGFROG_CLI` | Path to the CLI executable. Used by all CLI functions when no `cli_path` argument is passed. |
+| `SCREAMINGFROG_SPIDER_CONFIG` | Path to `spider.config`. Used by `ensure_storage_mode()` and `resolve_spider_config()`. |

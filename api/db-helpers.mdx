@@ -1,0 +1,497 @@
+---
+title: "DB Helpers"
+description: "Reference for screamingfrog.db — crawl discovery, .dbseospider packaging, DuckDB export utilities, and low-level connection helpers."
+keywords: ["list_crawls", "CrawlInfo", "pack_dbseospider", "unpack_dbseospider", "export_dbseospider_from_seospider", "load_seospider_db_project", "export_duckdb_from_derby", "export_duckdb_from_db_id", "connect", "InternalRow", "db helpers"]
+---
+
+The `screamingfrog.db` module provides utilities for discovering local DB-mode crawls, packaging and unpacking `.dbseospider` archives, exporting DuckDB analytics caches, and opening low-level database connections.
+
+```python
+from screamingfrog.db import list_crawls, pack_dbseospider, export_duckdb_from_derby
+
+# Most helpers are also importable from the top-level package
+from screamingfrog import list_crawls, pack_dbseospider, unpack_dbseospider
+```
+
+See [Packaging](/guides/packaging) and [DuckDB analytics](/guides/duckdb-analytics) for full usage guides.
+
+---
+
+## Crawl discovery
+
+### `list_crawls()`
+
+Enumerate all DB-mode crawls stored in the local Screaming Frog `ProjectInstanceData` directory without opening Derby or starting Java. Returns a list of [`CrawlInfo`](#crawlinfo) objects sorted by modification time, most recent first.
+
+```python
+list_crawls(project_root=None) -> list[CrawlInfo]
+```
+
+<ParamField path="project_root" type="string">
+  Custom path to the `ProjectInstanceData` root. When omitted, the function checks `SCREAMINGFROG_PROJECT_DIR`, then the standard OS locations (`~/.ScreamingFrogSEOSpider/ProjectInstanceData` on Linux/macOS; `%APPDATA%\ScreamingFrogSEOSpider\ProjectInstanceData` on Windows).
+</ParamField>
+
+```python
+from screamingfrog import list_crawls
+
+for info in list_crawls():
+    print(info.db_id, info.url, info.urls_crawled, info.modified)
+
+# Load the most recently modified crawl
+latest = list_crawls()[0]
+crawl = Crawl.load(latest.db_id, source_type="db_id")
+```
+
+---
+
+## `CrawlInfo`
+
+Frozen dataclass returned by `list_crawls()`. Holds metadata read from the `DbSeoSpiderFileKey` and `DbSeoSpiderFileKeyDynamic` property files inside the crawl folder.
+
+<ResponseField name="db_id" type="string" required>
+  The crawl UUID — the folder name inside `ProjectInstanceData`. Pass this to `Crawl.load()` with `source_type="db_id"` or to packaging helpers.
+</ResponseField>
+
+<ResponseField name="url" type="string" required>
+  Start URL of the crawl.
+</ResponseField>
+
+<ResponseField name="urls_crawled" type="integer" required>
+  Number of URLs crawled.
+</ResponseField>
+
+<ResponseField name="percent_complete" type="number" required>
+  Crawl completion percentage (0–100).
+</ResponseField>
+
+<ResponseField name="modified" type="datetime" required>
+  Last modified timestamp in UTC.
+</ResponseField>
+
+<ResponseField name="path" type="Path" required>
+  Absolute `pathlib.Path` to the crawl folder.
+</ResponseField>
+
+```python
+from screamingfrog import list_crawls
+
+for info in list_crawls():
+    # str(info) gives a concise summary
+    print(info)
+    # example.com (12,345 URLs, 2024-01-15 10:30) [138edb21-61d0-41cd-9e9b-725b592a471c]
+```
+
+---
+
+## Packaging helpers
+
+### `pack_dbseospider()`
+
+Zip a `ProjectInstanceData` crawl folder into a `.dbseospider` archive. Returns the path to the written archive.
+
+```python
+pack_dbseospider(project_dir, output_file) -> Path
+```
+
+<ParamField path="project_dir" type="string" required>
+  Path to the DB crawl folder (a directory inside `ProjectInstanceData` that contains a `DbSeoSpiderFileKey` file).
+</ParamField>
+
+<ParamField path="output_file" type="string" required>
+  Output path for the `.dbseospider` archive. The `.dbseospider` extension is added automatically if missing.
+</ParamField>
+
+```python
+from screamingfrog import pack_dbseospider
+
+dbseospider = pack_dbseospider(
+    r"C:\Users\Antonio\.ScreamingFrogSEOSpider\ProjectInstanceData\<project_id>",
+    r"C:\Users\Antonio\my-crawl.dbseospider",
+)
+print(dbseospider)
+```
+
+---
+
+### `pack_dbseospider_from_db_id()`
+
+Look up a DB crawl by UUID and package it into a `.dbseospider` archive. Convenience wrapper around `pack_dbseospider()` that resolves the folder path for you.
+
+```python
+pack_dbseospider_from_db_id(
+    db_id,
+    output_file,
+    project_root=None,
+) -> Path
+```
+
+<ParamField path="db_id" type="string" required>
+  DB crawl UUID (e.g. `"7c356a1b-ea14-40f3-b504-36c3046432a2"`).
+</ParamField>
+
+<ParamField path="output_file" type="string" required>
+  Output path for the `.dbseospider` archive.
+</ParamField>
+
+<ParamField path="project_root" type="string">
+  Custom `ProjectInstanceData` root. Defaults to the standard OS location.
+</ParamField>
+
+```python
+from screamingfrog import pack_dbseospider_from_db_id
+
+dbseospider = pack_dbseospider_from_db_id(
+    "7c356a1b-ea14-40f3-b504-36c3046432a2",
+    r"C:\Users\Antonio\my-crawl.dbseospider",
+)
+```
+
+---
+
+### `unpack_dbseospider()`
+
+Extract a `.dbseospider` archive into a directory. Returns the path to the output directory.
+
+```python
+unpack_dbseospider(dbseospider_file, output_dir) -> Path
+```
+
+<ParamField path="dbseospider_file" type="string" required>
+  Path to the `.dbseospider` archive to extract.
+</ParamField>
+
+<ParamField path="output_dir" type="string" required>
+  Directory to extract into. Created automatically if it does not exist.
+</ParamField>
+
+```python
+from screamingfrog import unpack_dbseospider
+
+unpack_dbseospider(
+    r"C:\Users\Antonio\my-crawl.dbseospider",
+    r"C:\Users\Antonio\unpacked_crawl",
+)
+```
+
+---
+
+### `export_dbseospider_from_seospider()`
+
+Load a `.seospider` crawl via the Screaming Frog CLI, wait for the DB project folder to be created, and package it into a `.dbseospider` archive in one step. Returns the path to the written archive.
+
+```python
+export_dbseospider_from_seospider(
+    crawl_path,
+    output_file,
+    *,
+    ensure_db_mode=True,
+    cleanup_exports=True,
+    project_root=None,
+    cli_path=None,
+    export_tabs=None,
+    bulk_exports=None,
+    save_reports=None,
+    export_format="csv",
+    export_profile=None,
+    headless=True,
+    overwrite=True,
+) -> Path
+```
+
+<ParamField path="crawl_path" type="string" required>
+  Path to the `.seospider` file to convert.
+</ParamField>
+
+<ParamField path="output_file" type="string" required>
+  Output path for the `.dbseospider` archive.
+</ParamField>
+
+<ParamField path="ensure_db_mode" type="boolean" default="true">
+  Temporarily set `storage.mode=DB` in `spider.config` before loading the crawl. Ensures the CLI writes a DB project folder rather than CSV exports.
+</ParamField>
+
+<ParamField path="cleanup_exports" type="boolean" default="true">
+  Delete the temporary CLI export directory after packaging.
+</ParamField>
+
+<ParamField path="project_root" type="string">
+  Custom `ProjectInstanceData` root. Required if your Screaming Frog DB path is non-default.
+</ParamField>
+
+<ParamField path="cli_path" type="string">
+  Explicit path to the CLI executable.
+</ParamField>
+
+<ParamField path="export_tabs" type="string[]">
+  Tabs to export during the CLI load step.
+</ParamField>
+
+<ParamField path="export_profile" type="string">
+  Bundled export profile for the CLI load step.
+</ParamField>
+
+<ParamField path="headless" type="boolean" default="true">
+  Run the CLI in headless mode.
+</ParamField>
+
+```python
+from screamingfrog import export_dbseospider_from_seospider
+
+dbseospider = export_dbseospider_from_seospider(
+    r"C:\Users\Antonio\schema-discovery\actionnetwork_crawl\crawl.seospider",
+    r"C:\Users\Antonio\actionnetwork.dbseospider",
+)
+print(dbseospider)
+```
+
+<Note>
+  This function requires a local Screaming Frog CLI install and uses `ensure_storage_mode()` to force DB output. Set `SCREAMINGFROG_PROJECT_DIR` or pass `project_root` if your DB storage path is non-default.
+</Note>
+
+---
+
+### `load_seospider_db_project()`
+
+Load a `.seospider` crawl via the Screaming Frog CLI and return the path to the newly created DB project folder inside `ProjectInstanceData`. Used internally by `export_dbseospider_from_seospider()`.
+
+```python
+load_seospider_db_project(
+    crawl_path,
+    *,
+    ensure_db_mode=True,
+    cleanup_exports=True,
+    project_root=None,
+    cli_path=None,
+    export_tabs=None,
+    bulk_exports=None,
+    save_reports=None,
+    export_format="csv",
+    export_profile=None,
+    headless=True,
+    overwrite=True,
+) -> Path
+```
+
+<ParamField path="crawl_path" type="string" required>
+  Path to the `.seospider` file.
+</ParamField>
+
+<ParamField path="ensure_db_mode" type="boolean" default="true">
+  Temporarily set `storage.mode=DB` during the CLI load.
+</ParamField>
+
+<ParamField path="cleanup_exports" type="boolean" default="true">
+  Delete the temporary CLI export directory after the DB project folder is created.
+</ParamField>
+
+<ParamField path="project_root" type="string">
+  Custom `ProjectInstanceData` root.
+</ParamField>
+
+Returns the path to the newest DB project folder created by the CLI load. Raises `RuntimeError` if no new DB project folder is detected after the CLI completes.
+
+---
+
+## DuckDB export helpers
+
+### `export_duckdb_from_derby()`
+
+Export mapped tabs and raw Derby tables from a Derby DB directory or `.dbseospider` archive directly into a DuckDB file, without going through a `Crawl` object. Returns the path to the written DuckDB file.
+
+```python
+export_duckdb_from_derby(
+    db_path,
+    duckdb_path,
+    *,
+    tables=None,
+    tabs=None,
+    if_exists="auto",
+    source_label=None,
+    namespace=None,
+) -> Path
+```
+
+<ParamField path="db_path" type="string" required>
+  Path to the Derby database directory or `.dbseospider` archive.
+</ParamField>
+
+<ParamField path="duckdb_path" type="string" required>
+  Output path for the DuckDB file.
+</ParamField>
+
+<ParamField path="tables" type="string[]">
+  Raw Derby table names to export (e.g. `["APP.URLS", "APP.LINKS"]`). Defaults to `DEFAULT_DUCKDB_TABLES`.
+</ParamField>
+
+<ParamField path="tabs" type="string | string[]">
+  Mapped tab names to materialise. Pass `"all"` to export every available mapped tab. Defaults to `DEFAULT_DUCKDB_TABS`.
+</ParamField>
+
+<ParamField path="if_exists" type="string" default="auto">
+  Cache refresh strategy. `"auto"` skips re-export when the source fingerprint is unchanged. `"replace"` always rebuilds. `"skip"` never rebuilds if data exists.
+</ParamField>
+
+<ParamField path="source_label" type="string">
+  Label stored in the DuckDB metadata table to identify the source. Defaults to the resolved DB path.
+</ParamField>
+
+<ParamField path="namespace" type="string">
+  Namespace key for writing multiple crawls into one DuckDB file.
+</ParamField>
+
+```python
+from screamingfrog import export_duckdb_from_derby
+
+export_duckdb_from_derby(
+    "./crawl.dbseospider",
+    "./crawl.duckdb",
+    tabs="all",
+    if_exists="auto",
+)
+```
+
+---
+
+### `export_duckdb_from_db_id()`
+
+Export a DB-mode crawl by UUID directly into a DuckDB file. Convenience wrapper around `export_duckdb_from_derby()` that locates the project folder by UUID.
+
+```python
+export_duckdb_from_db_id(
+    db_id,
+    duckdb_path,
+    *,
+    tables=None,
+    tabs=None,
+    if_exists="auto",
+    project_root=None,
+    namespace=None,
+) -> Path
+```
+
+<ParamField path="db_id" type="string" required>
+  DB crawl UUID.
+</ParamField>
+
+<ParamField path="duckdb_path" type="string" required>
+  Output path for the DuckDB file.
+</ParamField>
+
+<ParamField path="tables" type="string[]">
+  Raw Derby table names to export.
+</ParamField>
+
+<ParamField path="tabs" type="string | string[]">
+  Mapped tab names to materialise. Pass `"all"` for every mapped tab.
+</ParamField>
+
+<ParamField path="if_exists" type="string" default="auto">
+  Cache refresh strategy. `"auto"` | `"replace"` | `"skip"`.
+</ParamField>
+
+<ParamField path="project_root" type="string">
+  Custom `ProjectInstanceData` root.
+</ParamField>
+
+<ParamField path="namespace" type="string">
+  Namespace key for multi-crawl DuckDB files.
+</ParamField>
+
+```python
+from screamingfrog import export_duckdb_from_db_id
+
+export_duckdb_from_db_id(
+    "138edb21-61d0-41cd-9e9b-725b592a471c",
+    "./crawl.duckdb",
+    tabs="all",
+)
+```
+
+---
+
+## Low-level connection helpers
+
+### `connect()`
+
+Open a read/write SQLite connection to a `.db` or `.sqlite` crawl file. Returns a standard `sqlite3.Connection`.
+
+```python
+connect(db_path) -> sqlite3.Connection
+```
+
+<ParamField path="db_path" type="string" required>
+  Path to the SQLite database file.
+</ParamField>
+
+```python
+from screamingfrog.db import connect
+
+conn = connect("./crawl.db")
+cursor = conn.execute("SELECT * FROM internal_all LIMIT 10")
+for row in cursor.fetchall():
+    print(row)
+conn.close()
+```
+
+<Warning>
+  This is a low-level escape hatch. Prefer `Crawl.load()` with a SQLite path for type-safe, backend-abstracted access. Raw column names may vary between Screaming Frog versions.
+</Warning>
+
+---
+
+## `InternalRow`
+
+Frozen dataclass for a minimal internal page record. Used by low-level DB access paths.
+
+<ResponseField name="id" type="integer">
+  Row ID from the database. May be `None` for rows that lack an explicit ID column.
+</ResponseField>
+
+<ResponseField name="address" type="string" required>
+  The URL address of the internal page.
+</ResponseField>
+
+<ResponseField name="status_code" type="integer">
+  HTTP status code. May be `None` if not available.
+</ResponseField>
+
+---
+
+### `export_duckdb_from_backend()`
+
+Low-level export helper that accepts a `CrawlBackend` instance directly. Used internally by `Crawl.export_duckdb()` and `export_duckdb_from_derby()`. Prefer those higher-level wrappers unless you already have a backend object.
+
+```python
+export_duckdb_from_backend(
+    backend,
+    duckdb_path,
+    *,
+    tables=None,
+    tabs=None,
+    if_exists="replace",
+    source_label=None,
+    source_fingerprint=None,
+    namespace=None,
+) -> Path
+```
+
+```python
+from screamingfrog import export_duckdb_from_backend
+# Typically not called directly — use crawl.export_duckdb() or export_duckdb_from_derby() instead.
+```
+
+---
+
+## Constants
+
+| Constant | Value | Description |
+|---|---|---|
+| `DEFAULT_DUCKDB_TABLES` | `("APP.URLS", "APP.LINKS", "APP.UNIQUE_URLS")` | Default raw Derby tables exported by `export_duckdb_from_derby()` and `export_duckdb_from_db_id()`. |
+| `DEFAULT_DUCKDB_TABS` | `("internal_all", "all_inlinks", "all_outlinks", "redirect_chains", "canonical_chains", "redirect_and_canonical_chains")` | Default mapped tabs materialised by the DuckDB export helpers. |
+
+```python
+from screamingfrog.db import DEFAULT_DUCKDB_TABLES, DEFAULT_DUCKDB_TABS
+
+print(DEFAULT_DUCKDB_TABS)
+# ('internal_all', 'all_inlinks', 'all_outlinks', 'redirect_chains', ...)
+```

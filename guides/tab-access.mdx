@@ -1,0 +1,228 @@
+---
+title: "Tab access"
+description: "Access any of the 628 mapped Screaming Frog export tabs by name, with GUI filters, metadata helpers, and chain tab shortcuts."
+keywords: ["tab", "TabView", "crawl.tab", "crawl.tabs", "tab_filters", "tab_columns", "describe_tab", "GUI filter", "redirect chains", "canonical chains", "mapping.json"]
+---
+
+The `crawl.tab()` API gives you access to all 628 mapped Screaming Frog export tabs without manually exporting CSV files. You can filter by column value, apply GUI filters, iterate rows, and export to pandas or polars.
+
+## Listing available tabs
+
+`crawl.tabs` returns the list of tab names available on the current backend.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+print(crawl.tabs)
+```
+
+The list reflects your backend:
+
+- **CSV** — any `*.csv` file in the export directory.
+- **Derby** — tabs mapped in `schemas/mapping.json` (601 of 628 fully mapped as of the current alpha).
+- **DuckDB** — tabs materialized in the cache, with Derby fallback for unmaterialized tabs.
+- **SQLite** — a small set of high-value tabs only (response codes, page titles, meta description, internal all).
+
+## Accessing a tab
+
+Pass the tab name to `crawl.tab()`. The file extension is optional, and names are normalized automatically (spaces, case, and underscores are equivalent).
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Iterate all rows in a tab
+for row in crawl.tab("response_codes_all"):
+    print(row["Address"], row["Status Code"])
+
+# Collect as a list of dicts
+rows = crawl.tab("page_titles").collect()
+
+# First row
+first = crawl.tab("internal_all").first()
+
+# Count rows
+n = crawl.tab("response_codes_all").count()
+```
+
+### Tab name normalization
+
+Tab names are normalized to their underlying export filename. For example:
+
+| Input | Resolved filename |
+|---|---|
+| `"page_titles"` | `page_titles_all.csv` |
+| `"Page Titles"` | `page_titles_all.csv` |
+| `"internal_all"` | `internal_all.csv` |
+| `"response_codes_all"` | `response_codes_all.csv` |
+
+You can pass the full filename (e.g. `"internal_all.csv"`) or the stem without suffix — either works.
+
+## Filtering tabs
+
+`TabView.filter()` accepts keyword arguments keyed by column name or its snake\_case equivalent.
+
+```python
+crawl = Crawl.load("./crawl.dbseospider")
+
+# Filter by status code (string or int)
+for row in crawl.tab("internal_all").filter(status_code="404"):
+    print(row["Address"])
+
+# Chain multiple filters
+rows = (
+    crawl.tab("response_codes_all")
+    .filter(status_code="404")
+    .collect()
+)
+```
+
+### GUI filters
+
+For tabs that support Screaming Frog's built-in GUI filter presets (e.g. "Missing", "Duplicate", "Over 60 Characters"), pass `gui=` to apply them by name.
+
+```python
+# Pages with a missing title
+for row in crawl.tab("page_titles").filter(gui="Missing"):
+    print(row["Address"], row["Title 1"])
+
+# Apply multiple GUI filters at once
+rows = (
+    crawl.tab("page_titles")
+    .filter(gui_filters=["Missing", "Duplicate"])
+    .collect()
+)
+```
+
+<Note>
+  For exact GUI filter parity, use CSV exports (e.g. `export_profile="kitchen_sink"`). Derby natively supports many GUI filters, but pixel-width title and meta-description filters are not yet implemented.
+</Note>
+
+## TabView method reference
+
+| Method | Returns | Description |
+|---|---|---|
+| `.filter(**kwargs)` | `TabView` | Filter by column value or GUI filter |
+| `.search(term, fields=None)` | `SearchRowView` | Full-text search across columns |
+| `.count()` | `int` | Number of matching rows |
+| `.first()` | `dict \| None` | First matching row |
+| `.collect()` | `list[dict]` | All matching rows |
+| `.to_pandas()` | `DataFrame` | pandas DataFrame (requires pandas) |
+| `.to_polars()` | `DataFrame` | polars DataFrame (requires polars) |
+
+## Tab metadata helpers
+
+Three helpers let you inspect a tab's schema and available filters without iterating rows.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./exports")
+
+# List available GUI filter names for a tab
+print(crawl.tab_filters("Page Titles"))
+# ["All", "Missing", "Duplicate", "Over 60 Characters", ...]
+
+# List column names (CSV header or Derby mapping)
+print(crawl.tab_columns("page_titles"))
+# ["Address", "Title 1", "Title 1 Length", "Title 1 Pixel Width", ...]
+
+# Get filters and columns in one call
+print(crawl.describe_tab("page_titles"))
+# {"columns": [...], "filters": [...]}
+```
+
+## Chain tabs
+
+Redirect and canonical chain tabs are available via the standard `crawl.tab()` API, and also through dedicated helper methods that add ergonomic hop-count and loop filtering.
+
+<Tabs>
+  <Tab title="Helper methods">
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Redirect chains with 3+ hops and no loop
+    for row in crawl.redirect_chains(min_hops=3, loop=False):
+        print(row["Address"], row.get("Number of Redirects"))
+
+    # Canonical chains with 2+ hops
+    for row in crawl.canonical_chains(min_hops=2):
+        print(row["Address"], row.get("Number of Canonicals"))
+
+    # Mixed redirect + canonical chains with 4+ total hops
+    for row in crawl.redirect_and_canonical_chains(min_hops=4):
+        print(row["Address"], row.get("Number of Redirects/Canonicals"))
+    ```
+
+    All three helpers accept `min_hops`, `max_hops`, and `loop` keyword arguments and return an iterator of dicts.
+  </Tab>
+
+  <Tab title="Tab access">
+    The same chain data is also accessible as regular tabs:
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Raw tab — filter manually
+    long_chains = [
+        r for r in crawl.tab("redirect_chains")
+        if (r.get("Number of Redirects") or 0) > 3
+    ]
+
+    # Canonical chains tab
+    canonical = crawl.tab("canonical_chains").collect()
+
+    # Mixed chains tab
+    mixed = crawl.tab("redirect_and_canonical_chains").collect()
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Chain helpers fall back to raw DuckDB traversal on lean caches, so redirect and canonical chain methods work without requiring pre-materialized chain tabs.
+</Note>
+
+## Backend behavior
+
+Tab access behavior varies by backend:
+
+| Backend | Tab source | Notes |
+|---|---|---|
+| **CSV** | `*.csv` files in export directory | Any file in the folder is accessible |
+| **Derby** | `schemas/mapping.json` mappings | 601 of 628 tabs mapped; GUI filter support varies |
+| **DuckDB** | Materialized relations + Derby fallback | Unmaterialized tabs fall back to Derby automatically |
+| **SQLite** | Built-in subset only | Response codes, page titles, meta description, internal all |
+| **Hybrid (Derby + CSV)** | Derby primary, CSV fallback on demand | Default for `Crawl.load`; exports missing tabs to a sidecar CSV cache |
+
+<Tip>
+  The hybrid Derby + CSV fallback is enabled by default. It exports missing tabs on demand and caches them next to the crawl. Disable with `csv_fallback=False` if you want pure Derby.
+</Tip>
+
+## Tab mapping
+
+Tab-to-column mappings live in `schemas/mapping.json`. Keys are normalized export filenames (e.g. `internal_all.csv`). The mapping drives Derby expression resolution, GUI filter definitions, and the `crawl.tab_columns()` / `crawl.tab_filters()` helpers.
+
+Set the `SCREAMINGFROG_MAPPING` environment variable to override the mapping file path.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Pages & links" icon="link" href="/guides/pages-and-links">
+    Typed page and link views with filter, projection, and iteration — no tab names required.
+  </Card>
+  <Card title="Search & filters" icon="magnifying-glass" href="/guides/search-and-filters">
+    Full-text search, column filters, GUI filters, and combined query patterns.
+  </Card>
+  <Card title="DuckDB analytics" icon="database" href="/guides/duckdb-analytics">
+    Export tabs into a DuckDB cache for fast, columnar queries without Java.
+  </Card>
+  <Card title="Audit helpers" icon="triangle-exclamation" href="/guides/audit-helpers">
+    One-call broken-link, orphan-page, canonical, hreflang, and redirect reports.
+  </Card>
+</CardGroup>

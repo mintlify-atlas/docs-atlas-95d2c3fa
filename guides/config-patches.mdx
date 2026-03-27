@@ -1,0 +1,286 @@
+---
+title: "Config patches"
+description: "Patch Screaming Frog spider config files with custom search rules, Custom JavaScript extractors, custom extraction rules, and arbitrary config values."
+keywords: ["config patches", "ConfigPatches", "CustomSearch", "CustomJavaScript", "seospiderconfig", "write_seospider_config", "JavaScript rendering", "custom extraction", "spider config"]
+---
+
+`ConfigPatches` is a builder that constructs a patch payload for the Screaming Frog Java `ConfigBuilder`. Use it to add or remove custom search rules, JavaScript extractors, and custom extraction targets, or to set arbitrary spider config values — all without manually editing XML config files.
+
+## Installation note
+
+Applying patches to a `.seospiderconfig` file requires the optional `sf-config-builder` package:
+
+```bash
+pip install sf-config-builder
+```
+
+Building and serializing patch JSON with `ConfigPatches` itself does not require this extra dependency.
+
+## Building a patch
+
+Import the classes you need:
+
+```python
+from screamingfrog import ConfigPatches, CustomSearch, CustomJavaScript
+```
+
+`ConfigPatches` is a mutable builder. Every method returns `self` so calls can be chained.
+
+### .set(path, value)
+
+Sets an arbitrary spider config key to a value.
+
+```python
+patches = ConfigPatches()
+patches.set("mCrawlConfig.mRenderingMode", "JAVASCRIPT")
+patches.set("mCrawlConfig.mMaxUrls", 5000)
+```
+
+Common config paths:
+
+| Path | Example value | Effect |
+|---|---|---|
+| `mCrawlConfig.mRenderingMode` | `"JAVASCRIPT"` | Enable JavaScript rendering |
+| `mCrawlConfig.mMaxUrls` | `5000` | Set URL crawl limit |
+
+### Custom search rules
+
+`CustomSearch` is a frozen dataclass:
+
+```python
+CustomSearch(
+    name: str,
+    query: str,
+    mode: str = "CONTAINS",       # CONTAINS, REGEX, EXACT_MATCH, …
+    data_type: str = "TEXT",       # TEXT, HTML
+    scope: str = "HTML",           # HTML, URL, …
+    case_sensitive: bool = False,
+    xpath: str | None = None,
+)
+```
+
+```python
+patches.add_custom_search(
+    CustomSearch(name="Filter 1", query=".*", data_type="REGEX")
+)
+
+# Remove by name
+patches.remove_custom_search("Filter 1")
+
+# Clear all custom searches
+patches.clear_custom_searches()
+```
+
+### Custom JavaScript rules
+
+`CustomJavaScript` is a frozen dataclass:
+
+```python
+CustomJavaScript(
+    name: str,
+    javascript: str,
+    type: str = "EXTRACTION",        # EXTRACTION or other SF JS types
+    timeout_secs: int = 10,
+    content_types: str = "text/html",
+)
+```
+
+```python
+patches.add_custom_javascript(
+    CustomJavaScript(
+        name="Extractor 1",
+        javascript="return document.title;",
+    )
+)
+
+# Remove by name
+patches.remove_custom_javascript("Extractor 1")
+
+# Clear all custom JavaScript rules
+patches.clear_custom_javascript()
+```
+
+### Custom extraction rules
+
+Custom extraction rules define XPath or CSS selector targets for the SF extraction engine.
+
+```python
+patches.add_extraction(
+    name="og:description",
+    selector="//meta[@property='og:description']/@content",
+    selector_type="XPATH",    # XPATH or CSS_PATH
+    extract_mode="TEXT",      # TEXT, HTML_TEXT, ATTRIBUTE, OUTERHTML
+    attribute=None,           # required when extract_mode="ATTRIBUTE"
+)
+
+# Remove by name
+patches.remove_extraction("og:description")
+
+# Clear all extraction rules
+patches.clear_extractions()
+```
+
+## Serializing a patch
+
+```python
+# Serialize to a dict
+payload = patches.to_dict()
+
+# Serialize to a formatted JSON string
+patch_json = patches.to_json(indent=2)
+print(patch_json)
+```
+
+## Applying patches to a .seospiderconfig file
+
+`write_seospider_config()` loads a template config file, applies the patch, and writes the result to a new file.
+
+```python
+write_seospider_config(
+    template_config: str | Path,
+    output_config: str | Path,
+    patches: ConfigPatches | Mapping[str, Any],
+    *,
+    sf_path: str | None = None,
+) -> Path
+```
+
+| Parameter | Description |
+|---|---|
+| `template_config` | Path to the base `.seospiderconfig` file to read |
+| `output_config` | Path where the patched config is written |
+| `patches` | A `ConfigPatches` instance (or a compatible plain `dict`) |
+| `sf_path` | Optional path to the Screaming Frog install, used by `sf-config-builder` |
+
+```python
+from screamingfrog import ConfigPatches, write_seospider_config
+
+patches = ConfigPatches().set("mCrawlConfig.mMaxUrls", 5000)
+
+write_seospider_config(
+    "base.seospiderconfig",
+    "alpha.seospiderconfig",
+    patches,
+)
+```
+
+## Full example
+
+This example enables JavaScript rendering, adds a custom search rule, a JavaScript extractor, and an XPath extraction target, then writes the result to a new config file:
+
+```python
+from screamingfrog import (
+    ConfigPatches,
+    CustomSearch,
+    CustomJavaScript,
+    write_seospider_config,
+)
+
+patches = (
+    ConfigPatches()
+    .set("mCrawlConfig.mRenderingMode", "JAVASCRIPT")
+    .set("mCrawlConfig.mMaxUrls", 10000)
+    .add_custom_search(
+        CustomSearch(name="Filter 1", query=".*", data_type="REGEX")
+    )
+    .add_custom_javascript(
+        CustomJavaScript(
+            name="Extractor 1",
+            javascript="return document.title;",
+        )
+    )
+    .add_extraction(
+        name="og:image",
+        selector="//meta[@property='og:image']/@content",
+        selector_type="XPATH",
+        extract_mode="TEXT",
+    )
+)
+
+write_seospider_config(
+    "base.seospiderconfig",
+    "js-enabled.seospiderconfig",
+    patches,
+)
+```
+
+You can then pass the output config to a crawl:
+
+```python
+from screamingfrog import start_crawl
+
+start_crawl(
+    "https://example.com",
+    "./out",
+    config="./js-enabled.seospiderconfig",
+    save_crawl=True,
+    export_tabs=["Internal:All"],
+)
+```
+
+## Use cases
+
+<AccordionGroup>
+  <Accordion title="Enabling JavaScript rendering">
+    ```python
+    patches = ConfigPatches().set("mCrawlConfig.mRenderingMode", "JAVASCRIPT")
+    write_seospider_config("base.seospiderconfig", "js.seospiderconfig", patches)
+    ```
+  </Accordion>
+
+  <Accordion title="Setting a URL crawl limit">
+    ```python
+    patches = ConfigPatches().set("mCrawlConfig.mMaxUrls", 5000)
+    write_seospider_config("base.seospiderconfig", "limited.seospiderconfig", patches)
+    ```
+  </Accordion>
+
+  <Accordion title="Adding multiple custom search rules">
+    ```python
+    patches = (
+        ConfigPatches()
+        .add_custom_search(CustomSearch(name="Contains noindex", query="noindex", data_type="TEXT"))
+        .add_custom_search(CustomSearch(name="Regex check", query="\\d{4}-\\d{2}-\\d{2}", data_type="REGEX"))
+    )
+    write_seospider_config("base.seospiderconfig", "searches.seospiderconfig", patches)
+    ```
+  </Accordion>
+
+  <Accordion title="Inspecting the patch JSON">
+    ```python
+    patches = ConfigPatches()
+    patches.set("mCrawlConfig.mRenderingMode", "JAVASCRIPT")
+    patches.add_custom_search(CustomSearch(name="Filter 1", query=".*", data_type="REGEX"))
+
+    print(patches.to_json())
+    # {
+    #   "mCrawlConfig.mRenderingMode": "JAVASCRIPT",
+    #   "custom_searches": [
+    #     {
+    #       "op": "add",
+    #       "name": "Filter 1",
+    #       "query": ".*",
+    #       ...
+    #     }
+    #   ]
+    # }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="CLI wrapper" icon="terminal" href="/guides/cli-wrapper">
+    Start crawls and export tabs programmatically using the Screaming Frog CLI.
+  </Card>
+  <Card title="Packaging" icon="box-archive" href="/guides/packaging">
+    Pack, unpack, and convert `.dbseospider` crawl archives.
+  </Card>
+  <Card title="API reference" icon="code" href="/api/config">
+    Full reference for `ConfigPatches`, `CustomSearch`, `CustomJavaScript`, and `write_seospider_config`.
+  </Card>
+  <Card title="Loading crawls" icon="folder-open" href="/guides/loading-crawls">
+    Load crawls from CSV exports, SQLite, DuckDB, Derby, and `.seospider` files.
+  </Card>
+</CardGroup>

@@ -1,0 +1,275 @@
+---
+title: "CLI wrapper"
+description: "Start crawls and export tabs programmatically using the Screaming Frog CLI from Python."
+keywords: ["CLI", "start crawl", "export crawl", "ScreamingFrogSEOSpiderCli", "SCREAMINGFROG_CLI", "headless", "export tabs", "bulk export", "kitchen sink", "export profile"]
+---
+
+The `screamingfrog` package wraps the Screaming Frog CLI so you can drive crawls and exports entirely from Python — no GUI required. All CLI functions are available at the top level:
+
+```python
+from screamingfrog import export_crawl, start_crawl, run_cli
+```
+
+Or from the submodule:
+
+```python
+from screamingfrog.cli import export_crawl, start_crawl, run_cli, resolve_cli_path, ensure_storage_mode
+```
+
+## CLI path resolution
+
+Before any CLI function runs, the library resolves the Screaming Frog CLI executable using `resolve_cli_path()`.
+
+```python
+resolve_cli_path(cli_path: str | None = None) -> Path
+```
+
+Resolution order:
+
+1. The `cli_path` argument, if provided.
+2. The `SCREAMINGFROG_CLI` environment variable.
+3. Default install paths for the current platform:
+   - **Windows**: `C:\Program Files (x86)\Screaming Frog SEO Spider\ScreamingFrogSEOSpiderCli.exe` (and the 64-bit `Program Files` variant)
+   - **macOS**: `/Applications/Screaming Frog SEO Spider.app/Contents/MacOS/ScreamingFrogSEOSpider`
+   - **Linux**: `/usr/bin/screamingfrogseospider`, `/usr/local/bin/screamingfrogseospider`
+4. `PATH` lookup via `shutil.which`.
+
+If the CLI is installed in a non-standard location, set the environment variable:
+
+<Tabs>
+  <Tab title="bash">
+    ```bash
+    export SCREAMINGFROG_CLI="/opt/screaming-frog/ScreamingFrogSEOSpiderCli"
+    ```
+  </Tab>
+  <Tab title="powershell">
+    ```powershell
+    $env:SCREAMINGFROG_CLI = "D:\Tools\ScreamingFrogSEOSpiderCli.exe"
+    ```
+  </Tab>
+  <Tab title="python">
+    ```python
+    import os
+    os.environ["SCREAMINGFROG_CLI"] = r"D:\Tools\ScreamingFrogSEOSpiderCli.exe"
+    ```
+  </Tab>
+</Tabs>
+
+## start_crawl()
+
+Starts a new crawl from a URL and saves exported tabs to an output directory.
+
+```python
+start_crawl(
+    start_url: str,
+    output_dir: str | Path,
+    *,
+    cli_path: str | None = None,
+    config: str | Path | None = None,
+    auth_config: str | Path | None = None,
+    export_tabs: Sequence[str] | None = None,
+    bulk_exports: Sequence[str] | None = None,
+    save_reports: Sequence[str] | None = None,
+    export_format: str = "csv",
+    headless: bool = True,
+    overwrite: bool = True,
+    save_crawl: bool = False,
+    timestamped_output: bool = False,
+    task_name: str | None = None,
+    project_name: str | None = None,
+    extra_args: Sequence[str] | None = None,
+) -> subprocess.CompletedProcess[str]
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `start_url` | `str` | required | URL to start crawling from |
+| `output_dir` | `str \| Path` | required | Directory where exports and the crawl file are written |
+| `save_crawl` | `bool` | `False` | Save the crawl as a `.seospider` file in `output_dir` |
+| `export_tabs` | `Sequence[str]` | `None` | List of tab names to export, e.g. `["Internal:All", "Response Codes:All"]` |
+| `bulk_exports` | `Sequence[str]` | `None` | List of bulk export names |
+| `save_reports` | `Sequence[str]` | `None` | List of report names to save |
+| `config` | `str \| Path` | `None` | Path to a `.seospiderconfig` file |
+| `auth_config` | `str \| Path` | `None` | Path to an authentication config file |
+| `headless` | `bool` | `True` | Run the CLI without a GUI |
+| `overwrite` | `bool` | `True` | Overwrite existing output files |
+| `extra_args` | `Sequence[str]` | `None` | Additional CLI arguments passed through verbatim |
+
+```python
+from screamingfrog import start_crawl
+
+start_crawl(
+    "https://example.com",
+    "./out",
+    save_crawl=True,
+    export_tabs=["Internal:All", "Response Codes:All"],
+)
+```
+
+Combining a custom config with multiple exports:
+
+```python
+start_crawl(
+    "https://example.com",
+    "./out",
+    config="./configs/production.seospiderconfig",
+    save_crawl=True,
+    export_tabs=["Internal:All", "Page Titles:All", "Meta Description:All"],
+    bulk_exports=["All Inlinks", "All Outlinks"],
+)
+```
+
+## export_crawl()
+
+Exports tabs from an existing crawl file (`.seospider` or `.dbseospider`) without re-crawling.
+
+```python
+export_crawl(
+    load_target: str,
+    export_dir: str | Path | None = None,
+    *,
+    cli_path: str | None = None,
+    export_tabs: Sequence[str] | None = None,
+    bulk_exports: Sequence[str] | None = None,
+    save_reports: Sequence[str] | None = None,
+    export_format: str = "csv",
+    headless: bool = True,
+    overwrite: bool = True,
+    force: bool = False,
+    export_profile: str | None = None,
+) -> Path
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `load_target` | `str` | required | Path to a `.seospider` or `.dbseospider` file |
+| `export_dir` | `str \| Path \| None` | `None` | Output directory; a temp directory is created when `None` |
+| `export_tabs` | `Sequence[str]` | `None` | Tab names to export; defaults to `["Internal:All"]` |
+| `bulk_exports` | `Sequence[str]` | `None` | Bulk export names |
+| `save_reports` | `Sequence[str]` | `None` | Report names to save |
+| `export_profile` | `str \| None` | `None` | Named export profile (e.g. `"kitchen_sink"`) |
+| `force` | `bool` | `False` | Re-export even if output CSVs already exist |
+
+Returns the export directory `Path`.
+
+```python
+from screamingfrog import export_crawl
+
+export_crawl(
+    "./crawl.seospider",
+    "./exports",
+    export_tabs=["Internal:All", "Page Titles:Missing"],
+)
+```
+
+### Kitchen-sink export profile
+
+The bundled `"kitchen_sink"` profile exports all tabs and bulk exports that are available in the Screaming Frog UI. Use it when you want to load the crawl with the full CSV backend without manually listing every tab.
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load(
+    "./crawl.seospider",
+    seospider_backend="csv",
+    export_dir="./exports_kitchen",
+    export_profile="kitchen_sink",
+)
+```
+
+Or call `export_crawl` directly with the profile:
+
+```python
+from screamingfrog import export_crawl
+
+export_crawl(
+    "./crawl.seospider",
+    "./exports_kitchen",
+    export_profile="kitchen_sink",
+)
+```
+
+## run_cli()
+
+Runs the Screaming Frog CLI with arbitrary arguments. Use this when `start_crawl` and `export_crawl` do not expose the CLI flag you need.
+
+```python
+run_cli(
+    args: Sequence[str],
+    *,
+    cli_path: str | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]
+```
+
+If `args` does not begin with the CLI executable path, it is prepended automatically. When `check=True` (the default) a `RuntimeError` is raised on a non-zero exit code with the full stdout/stderr.
+
+```python
+from screamingfrog.cli import run_cli
+
+result = run_cli(["--version"])
+print(result.stdout)
+```
+
+## ensure_storage_mode()
+
+`ensure_storage_mode` is a context manager that temporarily patches `storage.mode` in the Screaming Frog `spider.config` file. It restores the original value (or removes the file if it did not exist) when the block exits.
+
+```python
+ensure_storage_mode(
+    mode: str = "DB",
+    *,
+    config_path: str | Path | None = None,
+) -> ContextManager[Path]
+```
+
+```python
+from screamingfrog.cli import ensure_storage_mode
+
+with ensure_storage_mode("DB"):
+    # spider.config has storage.mode=DB for the duration of this block
+    export_crawl("./crawl.seospider", "./exports")
+# spider.config is restored here
+```
+
+The config path is resolved in this order:
+
+1. The `config_path` argument.
+2. The `SCREAMINGFROG_SPIDER_CONFIG` environment variable.
+3. `~/.ScreamingFrogSEOSpider/spider.config`
+4. `%APPDATA%\ScreamingFrogSEOSpider\spider.config` (Windows)
+
+<Note>
+  `export_dbseospider_from_seospider()` and `load_seospider_db_project()` call `ensure_storage_mode("DB")` automatically when `ensure_db_mode=True` (the default). You do not need to wrap those calls manually.
+</Note>
+
+## Export profiles
+
+The `get_export_profile()` function returns the bundled tab and bulk-export lists for a named profile.
+
+```python
+from screamingfrog.config import get_export_profile
+
+profile = get_export_profile("kitchen_sink")
+print(len(profile.export_tabs))   # number of tabs in the profile
+print(len(profile.bulk_exports))  # number of bulk exports in the profile
+```
+
+Currently `"kitchen_sink"` is the only built-in profile. It includes the complete set of tab and bulk-export names captured from the Screaming Frog UI and is useful when you want maximum CSV coverage without maintaining your own list.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Loading crawls" icon="folder-open" href="/guides/loading-crawls">
+    All the ways to load a crawl — CSV exports, SQLite, DuckDB, Derby, and `.seospider` files.
+  </Card>
+  <Card title="Config patches" icon="sliders" href="/guides/config-patches">
+    Patch `.seospiderconfig` files with custom search rules, JavaScript extractors, and config values.
+  </Card>
+  <Card title="Packaging" icon="box-archive" href="/guides/packaging">
+    Pack, unpack, and convert `.dbseospider` crawl archives.
+  </Card>
+  <Card title="API reference" icon="code" href="/api/cli">
+    Full signatures for `start_crawl`, `export_crawl`, `run_cli`, `resolve_cli_path`, and `ensure_storage_mode`.
+  </Card>
+</CardGroup>

@@ -1,0 +1,311 @@
+---
+title: "Diff models"
+description: "Data model reference for crawl comparison results returned by crawl.compare()."
+keywords: ["CrawlDiff", "StatusChange", "TitleChange", "RedirectChange", "FieldChange", "compare", "crawl diff", "field_groups", "to_pandas", "to_polars"]
+---
+
+Calling `crawl.compare(other)` returns a `CrawlDiff` instance that groups all detected changes between two crawls into typed change objects. Use `CrawlDiff.to_rows()` to flatten everything into a single list for export or dataframe analysis.
+
+```python
+old = Crawl.load("./crawl-2024-01.dbseospider")
+new = Crawl.load("./crawl-2024-02.dbseospider")
+
+diff = new.compare(old)
+print(diff.summary())
+
+for change in diff.status_changes:
+    print(change.url, change.old_status, "->", change.new_status)
+```
+
+See [Crawl diff](/guides/crawl-diff) for usage patterns and examples.
+
+---
+
+## CrawlDiff
+
+The top-level result returned by `crawl.compare(other, ...)`.
+
+### Attributes
+
+<ResponseField name="added_pages" type="list[str]">
+  URLs present in the new crawl but not the old crawl.
+</ResponseField>
+
+<ResponseField name="removed_pages" type="list[str]">
+  URLs present in the old crawl but not the new crawl.
+</ResponseField>
+
+<ResponseField name="status_changes" type="list[StatusChange]">
+  Pages where the HTTP status code changed between crawls.
+</ResponseField>
+
+<ResponseField name="title_changes" type="list[TitleChange]">
+  Pages where the title changed between crawls.
+</ResponseField>
+
+<ResponseField name="redirect_changes" type="list[RedirectChange]">
+  Pages where the redirect target or type changed between crawls.
+</ResponseField>
+
+<ResponseField name="field_changes" type="list[FieldChange]">
+  Pages where one or more tracked field group values changed between crawls. See [field groups](#field-groups) for the defaults.
+</ResponseField>
+
+### Methods
+
+#### `.summary() -> dict[str, int]`
+
+Return a compact count dict for all change buckets.
+
+```python
+print(diff.summary())
+# {
+#   'added_pages': 12,
+#   'removed_pages': 3,
+#   'status_changes': 7,
+#   'title_changes': 24,
+#   'redirect_changes': 2,
+#   'field_changes': 41,
+#   'total_changes': 89
+# }
+```
+
+<ResponseField name="added_pages" type="int">
+  Count of added pages.
+</ResponseField>
+
+<ResponseField name="removed_pages" type="int">
+  Count of removed pages.
+</ResponseField>
+
+<ResponseField name="status_changes" type="int">
+  Count of status code changes.
+</ResponseField>
+
+<ResponseField name="title_changes" type="int">
+  Count of title changes.
+</ResponseField>
+
+<ResponseField name="redirect_changes" type="int">
+  Count of redirect changes.
+</ResponseField>
+
+<ResponseField name="field_changes" type="int">
+  Count of field changes across all tracked field groups.
+</ResponseField>
+
+<ResponseField name="total_changes" type="int">
+  Sum of all change counts.
+</ResponseField>
+
+---
+
+#### `.to_rows() -> list[dict]`
+
+Flatten all change buckets into a single list of row dicts. Each row has a `change_type` key identifying which bucket it came from.
+
+```python
+rows = diff.to_rows()
+df = diff.to_pandas()
+```
+
+**Row shapes by `change_type`:**
+
+| `change_type` | Keys |
+|---|---|
+| `added_page` | `change_type`, `url` |
+| `removed_page` | `change_type`, `url` |
+| `status_change` | `change_type`, `url`, `field` (`"Status Code"`), `old_value`, `new_value` |
+| `title_change` | `change_type`, `url`, `field` (`"Title 1"`), `old_value`, `new_value` |
+| `redirect_change` | `change_type`, `url`, `field` (`"Redirect URL"`), `old_value`, `new_value`, `old_type`, `new_type` |
+| `field_change` | `change_type`, `url`, `field` (field group label), `old_value`, `new_value` |
+
+---
+
+#### `.to_pandas()` / `.to_polars()`
+
+Shortcut for `pd.DataFrame(diff.to_rows())` and `pl.DataFrame(diff.to_rows())`. Requires `pandas` or `polars` installed.
+
+```python
+df = diff.to_pandas()
+print(df.groupby("change_type").size())
+```
+
+---
+
+## StatusChange
+
+A frozen dataclass representing a status code change for a single URL.
+
+<ResponseField name="url" type="str">
+  The affected page URL.
+</ResponseField>
+
+<ResponseField name="old_status" type="int | None">
+  Status code in the baseline (old) crawl.
+</ResponseField>
+
+<ResponseField name="new_status" type="int | None">
+  Status code in the comparison (new) crawl.
+</ResponseField>
+
+```python
+for change in diff.status_changes:
+    if change.new_status == 404:
+        print(f"Broken: {change.url} (was {change.old_status})")
+```
+
+---
+
+## TitleChange
+
+A frozen dataclass representing a title change for a single URL.
+
+<ResponseField name="url" type="str">
+  The affected page URL.
+</ResponseField>
+
+<ResponseField name="old_title" type="str | None">
+  Title value in the baseline crawl.
+</ResponseField>
+
+<ResponseField name="new_title" type="str | None">
+  Title value in the comparison crawl.
+</ResponseField>
+
+```python
+for change in diff.title_changes:
+    print(change.url)
+    print(f"  Before: {change.old_title}")
+    print(f"  After:  {change.new_title}")
+```
+
+---
+
+## RedirectChange
+
+A frozen dataclass representing a redirect target or type change for a single URL.
+
+<ResponseField name="url" type="str">
+  The affected page URL.
+</ResponseField>
+
+<ResponseField name="old_target" type="str | None">
+  Redirect destination in the baseline crawl.
+</ResponseField>
+
+<ResponseField name="new_target" type="str | None">
+  Redirect destination in the comparison crawl.
+</ResponseField>
+
+<ResponseField name="old_type" type="str | None">
+  Redirect type in the baseline crawl (e.g. `"301"`, `"302"`).
+</ResponseField>
+
+<ResponseField name="new_type" type="str | None">
+  Redirect type in the comparison crawl.
+</ResponseField>
+
+<Note>
+  Redirect detection is best-effort and depends on the columns available in the crawl source. Fields checked by default: `Redirect URL`, `Redirect URI`, `Redirect Destination` (target) and `Redirect Type` (type).
+</Note>
+
+---
+
+## FieldChange
+
+A frozen dataclass representing a change to a tracked field group value for a single URL.
+
+<ResponseField name="url" type="str">
+  The affected page URL.
+</ResponseField>
+
+<ResponseField name="field" type="str">
+  The field group label (e.g. `"Canonical"`, `"Meta Description"`, `"H1-1"`).
+</ResponseField>
+
+<ResponseField name="old_value" type="str | None">
+  Field value in the baseline crawl.
+</ResponseField>
+
+<ResponseField name="new_value" type="str | None">
+  Field value in the comparison crawl.
+</ResponseField>
+
+```python
+canonical_changes = [
+    c for c in diff.field_changes if c.field == "Canonical"
+]
+```
+
+---
+
+## `compare()` parameters
+
+The `compare()` method accepts several keyword arguments to control which fields are tracked.
+
+<ParamField path="title_fields" type="string[]" default="['Title 1', 'Title']">
+  Field name candidates for title comparison. The first field found in the page data is used.
+</ParamField>
+
+<ParamField path="redirect_fields" type="string[]" default="['Redirect URL', 'Redirect URI', 'Redirect Destination']">
+  Field name candidates for redirect target. The first field found is used.
+</ParamField>
+
+<ParamField path="redirect_type_fields" type="string[]" default="['Redirect Type']">
+  Field name candidates for redirect type.
+</ParamField>
+
+<ParamField path="field_groups" type="object">
+  Dict of `label -> list[field_name_candidates]` defining which fields are tracked in `field_changes`. Overrides the defaults entirely when provided. Pass the default dict plus your additions if you want to extend rather than replace.
+</ParamField>
+
+---
+
+## Field groups
+
+By default, `compare()` tracks the following field groups in `field_changes`:
+
+| Label | Fields checked |
+|---|---|
+| `Canonical` | `Canonical Link Element 1`, `Canonical Link Element`, `CANONICAL_LINK_1`, `CANONICAL_LINK_ELEMENT_1`, `CANONICAL` |
+| `Canonical Status` | Derived: self-canonical, missing, or canonicalised (computed from the canonical field and the crawl URL index) |
+| `Meta Description` | `Meta Description 1`, `Meta Description`, `META_DESCRIPTION_1` |
+| `Meta Keywords` | `Meta Keywords 1`, `Meta Keywords`, `META_KEYWORDS_1` |
+| `Meta Refresh` | `Meta Refresh 1`, `Meta Refresh`, `META_REFRESH_1`, `META_FULL_URL_1`, `META_FULL_URL_2` |
+| `H1-1` | `H1-1`, `H1 1`, `H1`, `H1_1` |
+| `H2-1` | `H2-1`, `H2 1`, `H2`, `H2_1` |
+| `H3-1` | `H3-1`, `H3 1`, `H3`, `H3_1` |
+| `Word Count` | `Word Count`, `WORD_COUNT` |
+| `Indexability` | `Indexability`, `INDEXABILITY` |
+| `Indexability Status` | `Indexability Status`, `INDEXABILITY_STATUS` |
+| `Meta Robots` | `Meta Robots 1`, `Meta Robots`, `META_ROBOTS_1` |
+| `X-Robots-Tag` | `X-Robots-Tag 1`, `X-Robots-Tag`, `X-Robots Tag`, `X_ROBOTS_TAG_1` |
+| `Directives Summary` | Derived: combined summary of robots and X-Robots-Tag directives |
+
+To track additional fields, build a dict with the default labels from the table above plus any custom entries, then pass it as `field_groups`:
+
+```python
+custom_groups = {
+    # Replicate the defaults you want to keep
+    "Canonical": ("Canonical Link Element 1", "Canonical Link Element"),
+    "Meta Description": ("Meta Description 1", "Meta Description"),
+    "H1-1": ("H1-1", "H1 1"),
+    # Add your own
+    "My Custom Field": ("My Custom Field",),
+}
+
+diff = new.compare(old, field_groups=custom_groups)
+```
+
+<Note>
+  Passing `field_groups` replaces the defaults entirely. Include any default groups you want to retain.
+</Note>
+
+---
+
+## DuckDB projection path
+
+When both crawls are backed by DuckDB, `compare()` uses a projection path that reads only the fields required for diffing from each DuckDB cache. This avoids full `internal_all` scans on cold caches and makes crawl diff practical even on large crawls without pre-materialising wide relations.
+
+For non-DuckDB backends, `compare()` iterates the full `crawl.internal` view on both crawls.

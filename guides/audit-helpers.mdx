@@ -1,0 +1,371 @@
+---
+title: "Audit helpers"
+description: "Built-in audit and report helpers for common SEO workflows — broken links, orphan pages, title and meta issues, indexability, canonicals, hreflang, and redirects."
+keywords: ["audit", "broken links", "orphan pages", "title audit", "meta description", "indexability", "canonical", "hreflang", "redirect", "nofollow", "security", "report helpers"]
+---
+
+The audit helpers are thin convenience wrappers over the tab and query API. Each helper returns a `list[dict]` you can iterate, export to pandas or polars, or write to a spreadsheet without needing to know the underlying tab names or filter expressions.
+
+All helpers are called directly on a `Crawl` instance:
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+broken      = crawl.broken_links_report()
+title_meta  = crawl.title_meta_audit()
+non_index   = crawl.indexability_audit()
+chains      = crawl.redirect_chain_report(min_hops=3)
+```
+
+<Note>
+  `crawl.summary()` returns issue-family counts once the relevant tab families are materialized in the DuckDB cache. On a lean cache, those counts are `None` — the helpers themselves remain fully functional regardless of cache state.
+</Note>
+
+## Link helpers
+
+<AccordionGroup>
+  <Accordion title="broken_links_report(min_status, max_status, max_inlinks)">
+    Returns broken internal URLs (status codes in the given range) with inlink counts and a sample of inlink sources.
+
+    ```python
+    broken_links_report(
+        min_status: int = 400,
+        max_status: int = 599,
+        max_inlinks: int = 25,
+    ) -> list[dict[str, Any]]
+    ```
+
+    Each dict contains:
+    - `Address` — the broken URL
+    - `Status Code` — HTTP response code
+    - `Inlinks` — total inlink count (when available)
+    - `Sample Inlinks` — up to `max_inlinks` source URLs pointing to the broken page
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    broken = crawl.broken_links_report()  # 4xx and 5xx, up to 25 inlink samples
+
+    for row in broken:
+        print(row["Status Code"], row["Address"])
+        for src in row.get("Sample Inlinks", [])[:5]:
+            print("  <-", src)
+    ```
+
+    <Tip>
+      This helper attempts the `response_codes_internal_client_error_(4xx)` tab first (DuckDB or Derby), then falls back to scanning `crawl.internal` directly. On a lean cache it runs without materializing wide `all_inlinks` tables.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="broken_inlinks_report(min_status, max_status)">
+    Returns the inlinks that point to broken pages — useful for finding which source pages need updating.
+
+    ```python
+    broken_inlinks_report(
+        min_status: int = 400,
+        max_status: int = 599,
+    ) -> list[dict[str, Any]]
+    ```
+
+    Each dict contains source, destination, and status code for every inlink to a broken page within the status range.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    broken_inlinks = crawl.broken_inlinks_report()
+
+    for row in broken_inlinks:
+        print(row["Source"], "->", row["Address"], row["Status Code"])
+    ```
+
+    <Tip>
+      Like `broken_links_report`, this helper can execute directly from the prewarmed Derby source on a cold DuckDB cache, so it returns without first exporting `all_inlinks` into DuckDB.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="nofollow_inlinks_report()">
+    Returns pages that have nofollow inlinks.
+
+    ```python
+    nofollow_inlinks_report() -> list[dict[str, Any]]
+    ```
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    nofollow = crawl.nofollow_inlinks_report()
+
+    for row in nofollow:
+        print(row["Address"], "has nofollow inlink from", row.get("Source"))
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Content and metadata helpers
+
+<AccordionGroup>
+  <Accordion title="title_meta_audit()">
+    Returns missing titles and missing meta descriptions as flat issue rows.
+
+    ```python
+    title_meta_audit() -> list[dict[str, Any]]
+    ```
+
+    Each dict includes at least:
+    - `Address` — the page URL
+    - `Issue` — `"Missing Title"` or `"Missing Meta Description"`
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    issues = crawl.title_meta_audit()
+
+    missing_titles = [r for r in issues if r["Issue"] == "Missing Title"]
+    missing_meta   = [r for r in issues if r["Issue"] == "Missing Meta Description"]
+
+    print(f"{len(missing_titles)} pages missing title")
+    print(f"{len(missing_meta)} pages missing meta description")
+    ```
+
+    The helper also works standalone as a script:
+
+    ```python
+    # examples/title_meta_audit.py
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    print("Missing titles:")
+    for row in crawl.tab("page_titles_missing"):
+        print(" ", row.get("Address"))
+
+    print("\nMissing meta descriptions:")
+    for row in crawl.tab("meta_description_missing"):
+        print(" ", row.get("Address"))
+    ```
+
+    <Note>
+      `title_meta_audit()` runs DuckDB-first when `internal_all` is already cached. On a cold cache it falls back to the high-level internal model without forcing a full tab export.
+    </Note>
+  </Accordion>
+
+  <Accordion title="indexability_audit()">
+    Returns non-indexable pages with the key indexability fields that explain why.
+
+    ```python
+    indexability_audit() -> list[dict[str, Any]]
+    ```
+
+    Typical fields per row include `Address`, `Indexability`, `Indexability Status`, `Meta Robots 1`, `Canonical Link Element 1`, and `Status Code`.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    non_indexable = crawl.indexability_audit()
+
+    for row in non_indexable:
+        print(row["Address"], "|", row.get("Indexability Status"))
+    ```
+  </Accordion>
+
+  <Accordion title="orphan_pages_report(ignore_self_links, only_indexable)">
+    Returns pages that have no inlinks (after optionally ignoring self-links).
+
+    ```python
+    orphan_pages_report(
+        ignore_self_links: bool = True,
+        only_indexable: bool = False,
+    ) -> list[dict[str, Any]]
+    ```
+
+    - `ignore_self_links=True` (default) — excludes self-referential links from the inlink count.
+    - `only_indexable=True` — restricts results to indexable pages only.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # All orphan pages
+    orphans = crawl.orphan_pages_report()
+
+    # Indexable orphans only
+    indexable_orphans = crawl.orphan_pages_report(only_indexable=True)
+
+    for row in indexable_orphans:
+        print(row["Address"])
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Technical SEO issue helpers
+
+<AccordionGroup>
+  <Accordion title="security_issues_report()">
+    Returns security-related page issues found during the crawl.
+
+    ```python
+    security_issues_report() -> list[dict[str, Any]]
+    ```
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    security = crawl.security_issues_report()
+    for row in security:
+        print(row["Address"], row.get("Issue"))
+    ```
+
+    <Note>
+      Issue-family helpers read DuckDB issue relations directly when they exist in the cache, and fall back to Derby otherwise.
+    </Note>
+  </Accordion>
+
+  <Accordion title="canonical_issues_report()">
+    Returns canonical chain and mismatch issues.
+
+    ```python
+    canonical_issues_report() -> list[dict[str, Any]]
+    ```
+
+    Covers issues such as canonical chains (A → B → C), canonicals pointing to non-indexable pages, and mismatched canonical/self-referential signals.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    canonical_issues = crawl.canonical_issues_report()
+    for row in canonical_issues:
+        print(row["Address"], row.get("Issue"))
+    ```
+  </Accordion>
+
+  <Accordion title="hreflang_issues_report()">
+    Returns hreflang configuration issues.
+
+    ```python
+    hreflang_issues_report() -> list[dict[str, Any]]
+    ```
+
+    Covers issues such as missing return tags, non-canonical hreflang targets, and incorrect language codes.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    hreflang_issues = crawl.hreflang_issues_report()
+    for row in hreflang_issues:
+        print(row["Address"], row.get("Issue"))
+    ```
+
+    <Note>
+      Some `incorrect language-code` edge cases do not yet have exact Derby parity. Use CSV-backed tab access for those cases if exact GUI parity is required.
+    </Note>
+  </Accordion>
+
+  <Accordion title="redirect_issues_report()">
+    Returns redirect-related issues found during the crawl.
+
+    ```python
+    redirect_issues_report() -> list[dict[str, Any]]
+    ```
+
+    Covers issues such as redirect chains, redirect loops, and redirects to non-200 pages.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    redirect_issues = crawl.redirect_issues_report()
+    for row in redirect_issues:
+        print(row["Address"], row.get("Issue"))
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Redirect chain helper
+
+`redirect_chain_report()` is a collected convenience wrapper over `crawl.redirect_chains()`. It returns a list rather than an iterator, and accepts the same hop-count and loop filters.
+
+```python
+redirect_chain_report(
+    min_hops: int | None = None,
+    max_hops: int | None = None,
+    loop: bool | None = None,
+) -> list[dict[str, Any]]
+```
+
+| Parameter | Type | Description |
+|---|---|---|
+| `min_hops` | `int \| None` | Minimum number of redirect hops (inclusive) |
+| `max_hops` | `int \| None` | Maximum number of redirect hops (inclusive) |
+| `loop` | `bool \| None` | `True` for loops only, `False` to exclude loops, `None` for all |
+
+```python
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+# All chains with 3 or more hops, no loops
+long_chains = crawl.redirect_chain_report(min_hops=3, loop=False)
+
+for row in long_chains:
+    print(row["Address"], "hops:", row.get("Number of Redirects"))
+
+# Loops only
+loops = crawl.redirect_chain_report(loop=True)
+```
+
+<Tip>
+  Chain helpers fall back to raw DuckDB traversal on lean caches, so they do not require pre-materialized chain tabs.
+</Tip>
+
+For the full chain helper API, including canonical and mixed redirect+canonical chains, see the `crawl.redirect_chains()`, `crawl.canonical_chains()`, and `crawl.redirect_and_canonical_chains()` methods in the [API reference](/api/crawl).
+
+## Export and dataframe support
+
+All helpers return `list[dict]`. Convert to pandas or polars by wrapping with the respective library:
+
+```python
+import pandas as pd
+from screamingfrog import Crawl
+
+crawl = Crawl.load("./crawl.dbseospider")
+
+df = pd.DataFrame(crawl.broken_links_report())
+df.to_csv("broken_links.csv", index=False)
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Crawl diff" icon="arrows-left-right" href="/guides/crawl-diff">
+    Compare two crawls to detect status changes, title changes, and field-level regressions.
+  </Card>
+  <Card title="Pages and links" icon="link" href="/guides/pages-and-links">
+    Ergonomic page and link views, section scoping, and column projections.
+  </Card>
+  <Card title="Tab access" icon="table" href="/guides/tab-access">
+    Access any of the 628 mapped Screaming Frog export tabs by name.
+  </Card>
+  <Card title="DuckDB analytics" icon="database" href="/guides/duckdb-analytics">
+    Fast columnar queries, multi-crawl namespaces, and cold-cache behavior.
+  </Card>
+</CardGroup>

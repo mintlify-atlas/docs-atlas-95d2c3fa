@@ -1,0 +1,357 @@
+---
+title: "Views"
+description: "Reference for all view objects returned by Crawl methods — InternalView, TabView, PageView, LinkView, QueryView, CrawlSection, and data models."
+keywords: ["InternalView", "TabView", "PageView", "ProjectedPageView", "LinkView", "ProjectedLinkView", "QueryView", "CrawlSection", "InternalPage", "Link", "filter", "select", "collect", "to_pandas", "to_polars"]
+---
+
+View objects are lazy query builders returned by `Crawl` methods. They are iterable and support chaining filter, search, and projection calls before materialising results.
+
+---
+
+## InternalView
+
+Returned by `crawl.internal`. Provides a typed view over all internal pages backed by the internal page model.
+
+```python
+view = crawl.internal
+for page in view.filter(status_code=200):
+    print(page.address, page.status_code)
+```
+
+### Methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.filter(**kwargs)` | `InternalView` | Add column filters. Pass field names or snake_case equivalents as keyword arguments. |
+| `.search(term, fields=None, case_sensitive=False)` | `SearchInternalView` | Text search across the view. |
+| `.count()` | `int` | Row count with filters applied. |
+| `.collect()` | `list[InternalPage]` | Materialise all matching pages into a list. |
+| `.first()` | `InternalPage \| None` | Return the first matching page, or `None`. |
+| `.to_pandas()` | `pandas.DataFrame` | Requires `pandas` installed. |
+| `.to_polars()` | `polars.DataFrame` | Requires `polars` installed. |
+
+The view is also directly iterable:
+
+```python
+for page in crawl.internal.filter(status_code=404):
+    print(page.address)
+```
+
+<Note>
+  Derby-backed `crawl.internal` materialises computed mapped fields such as `Indexability` and `Indexability Status`. DuckDB-backed views read these from the DuckDB cache.
+</Note>
+
+---
+
+## TabView
+
+Returned by `crawl.tab(name)`. Provides access to any export tab by name. Rows are yielded as `dict[str, Any]`.
+
+```python
+view = crawl.tab("page_titles")
+for row in view.filter(gui="Missing"):
+    print(row["Address"])
+```
+
+### Methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.filter(**kwargs)` | `TabView` | Add column filters. Accepts normal column kwargs plus `gui=` or `gui_filters=[]` for GUI filter shortcuts. |
+| `.search(term, fields=None, case_sensitive=False)` | `SearchRowView` | Text search across the view. |
+| `.count()` | `int` | Row count with filters applied. |
+| `.collect()` | `list[dict]` | Materialise all matching rows into a list. |
+| `.first()` | `dict \| None` | Return the first matching row, or `None`. |
+| `.to_pandas()` | `pandas.DataFrame` | Requires `pandas` installed. |
+| `.to_polars()` | `polars.DataFrame` | Requires `polars` installed. |
+
+The view is directly iterable:
+
+```python
+for row in crawl.tab("internal_all").filter(status_code="404"):
+    print(row["Address"])
+```
+
+#### GUI filter shortcut
+
+Pass `gui=` with the filter name from the Screaming Frog UI, or `gui_filters=` with a list of filter names:
+
+```python
+# Apply the "Missing" GUI filter
+for row in crawl.tab("page_titles").filter(gui="Missing"):
+    print(row["Address"])
+```
+
+Use `crawl.tab_filters(name)` to list available GUI filter names for any tab.
+
+---
+
+## PageView
+
+Returned by `crawl.pages()`. Sitewide mapped page view backed by the internal model, with DuckDB and source-backed fast paths for counts and iteration. Rows are `dict[str, Any]`.
+
+```python
+pages_404 = crawl.pages().filter(status_code=404).collect()
+```
+
+### Methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.filter(**kwargs)` | `PageView` | Add column filters. |
+| `.select(*fields)` | `ProjectedPageView` | Project to a subset of named fields. At least one field required. |
+| `.search(term, fields=None, case_sensitive=False)` | `SearchRowView` | Text search across the view. |
+| `.count()` | `int` | Row count with filters applied. |
+| `.collect()` | `list[dict]` | Materialise all matching rows. |
+| `.first()` | `dict \| None` | Return the first matching row, or `None`. |
+| `.to_pandas()` | `pandas.DataFrame` | Requires `pandas`. |
+| `.to_polars()` | `polars.DataFrame` | Requires `polars`. |
+
+```python
+lightweight = (
+    crawl.pages()
+    .select("Address", "Status Code", "Title 1")
+    .filter(status_code=404)
+    .collect()
+)
+```
+
+---
+
+## ProjectedPageView
+
+Returned by `crawl.pages().select(*fields)`. Identical terminal methods to `PageView`, but only the selected fields are returned per row. On DuckDB-backed crawls, projection avoids materialising the full `internal_all` relation.
+
+### Methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.filter(**kwargs)` | `ProjectedPageView` | Add column filters. |
+| `.search(term, fields=None, case_sensitive=False)` | `SearchRowView` | Text search across the view. |
+| `.count()` | `int` | Row count with filters applied. |
+| `.collect()` | `list[dict]` | Materialise matching rows with projected fields only. |
+| `.first()` | `dict \| None` | Return the first matching projected row, or `None`. |
+| `.to_pandas()` | `pandas.DataFrame` | Requires `pandas`. |
+| `.to_polars()` | `polars.DataFrame` | Requires `polars`. |
+
+---
+
+## LinkView
+
+Returned by `crawl.links(direction)`. Sitewide mapped link view backed by `all_inlinks` or `all_outlinks`. Rows are `dict[str, Any]`.
+
+```python
+nofollow = crawl.links("in").filter(rel="nofollow").collect()
+```
+
+### Methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.filter(**kwargs)` | `LinkView` | Add column filters. |
+| `.select(*fields)` | `ProjectedLinkView` | Project to a subset of named fields. At least one field required. |
+| `.search(term, fields=None, case_sensitive=False)` | `SearchRowView` | Text search across the view. |
+| `.count()` | `int` | Row count with filters applied. |
+| `.collect()` | `list[dict]` | Materialise all matching rows. |
+| `.first()` | `dict \| None` | Return the first matching row, or `None`. |
+| `.to_pandas()` | `pandas.DataFrame` | Requires `pandas`. |
+| `.to_polars()` | `polars.DataFrame` | Requires `polars`. |
+
+```python
+broken_inlinks = (
+    crawl.links("in")
+    .select("Source", "Address", "Status Code")
+    .filter(status_code=404)
+    .collect()
+)
+```
+
+---
+
+## ProjectedLinkView
+
+Returned by `crawl.links(...).select(*fields)`. Identical terminal methods to `LinkView`, but only the selected fields are returned per row. On DuckDB-backed crawls, projection avoids materialising full `all_inlinks` / `all_outlinks` tables on cold caches.
+
+### Methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.filter(**kwargs)` | `ProjectedLinkView` | Add column filters. |
+| `.search(term, fields=None, case_sensitive=False)` | `SearchRowView` | Text search across the view. |
+| `.count()` | `int` | Row count with filters applied. |
+| `.collect()` | `list[dict]` | Materialise matching rows with projected fields only. |
+| `.first()` | `dict \| None` | Return the first matching projected row, or `None`. |
+| `.to_pandas()` | `pandas.DataFrame` | Requires `pandas`. |
+| `.to_polars()` | `polars.DataFrame` | Requires `polars`. |
+
+---
+
+## QueryView
+
+Returned by `crawl.query(schema, table)`. Chainable SQL query builder against a backend table. Requires a DB-backed crawl.
+
+```python
+rows = (
+    crawl.query("APP", "URLS")
+    .select("ENCODED_URL", "RESPONSE_CODE", "TITLE_1")
+    .where("RESPONSE_CODE >= ?", 400)
+    .order_by("RESPONSE_CODE DESC", "ENCODED_URL ASC")
+    .limit(100)
+    .collect()
+)
+```
+
+### Builder methods
+
+All builder methods return a new `QueryView` — the original is not modified.
+
+| Method | Returns | Description |
+|---|---|---|
+| `.select(*columns)` | `QueryView` | Set the SELECT columns. Defaults to `*`. At least one column required. |
+| `.where(sql, *params)` | `QueryView` | Add a WHERE clause. Multiple calls are ANDed together. Use `?` for parameter placeholders. |
+| `.group_by(*columns)` | `QueryView` | Set GROUP BY columns. |
+| `.having(sql, *params)` | `QueryView` | Add a HAVING clause. Multiple calls are ANDed together. |
+| `.order_by(*clauses)` | `QueryView` | Set ORDER BY clauses (e.g. `"RESPONSE_CODE DESC"`). |
+| `.limit(n)` | `QueryView` | Limit results to `n` rows. Must be a positive integer. |
+
+### Terminal methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.collect()` | `list[dict]` | Execute and materialise all rows. |
+| `.first()` | `dict \| None` | Execute with `LIMIT 1` and return the first row, or `None`. |
+| `.to_pandas()` | `pandas.DataFrame` | Requires `pandas`. |
+| `.to_polars()` | `polars.DataFrame` | Requires `polars`. |
+| `.to_sql()` | `tuple[str, list]` | Return the generated SQL string and parameter list without executing. |
+
+```python
+sql, params = (
+    crawl.query("APP", "URLS")
+    .select("ENCODED_URL")
+    .where("RESPONSE_CODE >= ?", 400)
+    .to_sql()
+)
+print(sql)
+# SELECT ENCODED_URL FROM APP.URLS WHERE (RESPONSE_CODE >= ?)
+```
+
+<Note>
+  `QueryView` uses Derby's `FETCH FIRST n ROWS ONLY` syntax for `.limit()` on Derby and hybrid backends, and standard `LIMIT n` on DuckDB and SQLite.
+</Note>
+
+---
+
+## CrawlSection
+
+Returned by `crawl.section(prefix)`. Scopes page and link views to a URL path prefix or full URL prefix.
+
+```python
+blog = crawl.section("/blog")
+
+blog_pages = blog.pages().collect()
+blog_outlinks = blog.links("out").collect()
+blog_inlinks = blog.links("in").collect()
+blog_titles = blog.tab("page_titles").collect()
+```
+
+### Methods
+
+| Method | Returns | Description |
+|---|---|---|
+| `.pages()` | `ScopedRowView` | Page rows where `Address` starts with the prefix. |
+| `.links(direction="out")` | `ScopedRowView` | Link rows where the source (outlinks) or destination (inlinks) starts with the prefix. |
+| `.tab(name, fields=None)` | `ScopedRowView` | Any tab scoped to the prefix. Matches against `Address`, `Source`, `Destination`, `URL`, and related fields by default. Pass `fields=` to override the URL fields to match against. |
+
+`ScopedRowView` supports `.filter()`, `.search()`, `.count()`, `.collect()`, `.first()`, `.to_pandas()`, and `.to_polars()`.
+
+<Tip>
+  Pass a full URL prefix for host-specific scoping: `crawl.section("https://example.com/blog")`.
+</Tip>
+
+---
+
+## Data models
+
+### InternalPage
+
+Represents a single row from the internal pages table. Returned by `InternalView.collect()` and when iterating `InternalView`.
+
+<ResponseField name="address" type="str">
+  Page URL (normalised from `Address`, `ENCODED_URL`, or equivalent columns).
+</ResponseField>
+
+<ResponseField name="status_code" type="int | None">
+  HTTP status code.
+</ResponseField>
+
+<ResponseField name="id" type="int | None">
+  Internal row ID when available.
+</ResponseField>
+
+<ResponseField name="data" type="dict[str, Any]">
+  Full row data as a dict. All mapped fields are accessible here.
+</ResponseField>
+
+#### Class methods
+
+| Method | Description |
+|---|---|
+| `InternalPage.from_csv_row(row)` | Construct from a CSV row mapping. |
+| `InternalPage.from_db_row(columns, values)` | Construct from a column list and value tuple from a DB result. |
+| `InternalPage.from_data(data, copy_data=True)` | Construct from any mapping. Normalises `address` and `status_code` from common field name variants. Pass `copy_data=False` to avoid copying the dict. |
+
+---
+
+### Link
+
+Represents a single inlink or outlink row. Returned by `crawl.inlinks(url)` and `crawl.outlinks(url)`.
+
+<ResponseField name="source" type="str | None">
+  Source page URL.
+</ResponseField>
+
+<ResponseField name="destination" type="str | None">
+  Destination page URL.
+</ResponseField>
+
+<ResponseField name="anchor_text" type="str | None">
+  Link anchor text.
+</ResponseField>
+
+<ResponseField name="data" type="dict[str, Any]">
+  Full row data including all available link fields (`NoFollow`, `Rel`, `Alt Text`, etc.).
+</ResponseField>
+
+#### Class method
+
+| Method | Description |
+|---|---|
+| `Link.from_row(row)` | Construct from a raw row mapping. Normalises `source`, `destination`, and `anchor_text` from `Source`, `Destination`, and `Anchor` keys. |
+
+```python
+for link in crawl.inlinks("https://example.com/page"):
+    if link.data.get("NoFollow"):
+        print(link.source, "->", link.destination)
+```
+
+---
+
+## Common filter patterns
+
+All views that accept `filter(**kwargs)` normalise field names: you can pass either the exact column name (`"Status Code"`) or its snake_case equivalent (`status_code`).
+
+```python
+# These are equivalent
+crawl.pages().filter(status_code=404)
+crawl.pages().filter(**{"Status Code": 404})
+
+# Filter on multiple fields
+crawl.internal.filter(status_code=200, indexability="Indexable")
+
+# Filter links by rel attribute
+crawl.links("in").filter(rel="nofollow")
+```
+
+<Tip>
+  Chaining multiple `.filter()` calls merges the kwargs from each call into a single combined filter.
+</Tip>

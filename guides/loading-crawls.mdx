@@ -1,0 +1,306 @@
+---
+title: "Loading crawls"
+description: "Load crawl data from any Screaming Frog source — CSV exports, SQLite, DuckDB, Derby, .seospider, and DB crawl IDs."
+keywords: ["load crawl", "Crawl.load", "dbseospider", "seospider", "duckdb", "sqlite", "csv exports", "db_id", "list_crawls"]
+---
+
+`Crawl.load()` accepts any Screaming Frog crawl source and auto-detects the backend from the path or extension. Named class methods (`Crawl.from_exports`, `Crawl.from_derby`, etc.) are available when you want an explicit loader without auto-detection.
+
+## Backends at a glance
+
+| Source | Auto-detected by | Default analysis engine |
+|---|---|---|
+| CSV exports directory | Directory containing `*.csv` files | CSV |
+| SQLite `.db` | `.db` / `.sqlite` extension | SQLite |
+| DuckDB `.duckdb` | `.duckdb` extension | DuckDB |
+| Derby `.dbseospider` | `.dbseospider` extension | DuckDB (sidecar cache) |
+| `.seospider` crawl | `.seospider` extension | DuckDB (via Derby conversion) |
+| DB crawl ID | UUID-shaped string, `source_type="db_id"` | DuckDB |
+
+<Tabs>
+  <Tab title="CSV exports">
+    Pass a path to a directory containing Screaming Frog CSV export files. The CSV backend exposes any `*.csv` in the folder via `crawl.tab()`.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./exports")
+
+    # Named loader
+    crawl = Crawl.from_exports("./exports")
+    ```
+
+    <Tip>
+      For exact GUI filter parity, export using `export_profile="kitchen_sink"`. This uses the bundled export list captured from the Screaming Frog UI and produces all 628 tabs.
+    </Tip>
+
+    To load specific tabs only, use `Crawl.load` with a `.seospider` source and `seospider_backend="csv"`:
+
+    ```python
+    crawl = Crawl.load(
+        "./crawl.seospider",
+        seospider_backend="csv",
+        export_dir="./exports",
+        export_tabs=["Internal:All", "External:All", "Response Codes:All"],
+    )
+    ```
+  </Tab>
+
+  <Tab title="SQLite">
+    Pass a path to a `.db` or `.sqlite` file. SQLite support is limited to a small set of high-value tabs (response codes, page titles, meta description, internal all).
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.db")
+
+    # Named loader
+    crawl = Crawl.from_database("./crawl.db")
+    ```
+
+    <Note>
+      SQLite does not support the full 628-tab surface. Use a `.dbseospider` or DuckDB source for complete tab coverage.
+    </Note>
+  </Tab>
+
+  <Tab title="DuckDB">
+    Pass a path to a `.duckdb` file. The DuckDB backend reads the analytics cache directly — no Java required.
+
+    ```python
+    from screamingfrog import Crawl
+
+    crawl = Crawl.load("./crawl.duckdb")
+
+    # Named loader
+    crawl = Crawl.from_duckdb("./crawl.duckdb")
+
+    # Load a named namespace inside a multi-crawl file
+    crawl = Crawl.from_duckdb("./portfolio.duckdb", namespace="client-a")
+    ```
+
+    See [DuckDB analytics](/guides/duckdb-analytics) for how to create and manage DuckDB caches.
+  </Tab>
+
+  <Tab title="Derby (.dbseospider)">
+    `.dbseospider` files are zip archives of a Derby DB-mode crawl folder. By default, loading one auto-promotes to a DuckDB-backed analysis cache stored as a sibling `.duckdb` file.
+
+    ```python
+    from screamingfrog import Crawl
+
+    # Default: Derby source, DuckDB analysis cache
+    crawl = Crawl.load("./crawl.dbseospider")
+
+    # Stay on Derby — skip DuckDB promotion
+    crawl = Crawl.load("./crawl.dbseospider", dbseospider_backend="derby")
+
+    # Disable CSV fallback (Derby only, no CLI exports)
+    crawl = Crawl.load("./crawl.dbseospider", dbseospider_backend="derby", csv_fallback=False)
+
+    # Named loader with explicit options
+    crawl = Crawl.from_derby(
+        "./crawl.dbseospider",
+        backend="duckdb",
+        duckdb_path="./crawl.duckdb",
+    )
+    ```
+
+    <Note>
+      Derby requires a Java runtime. If `java` is not on your `PATH`, set `JAVA_HOME` or add Java to `PATH`. See [Installation](/installation#java-runtime-setup) for details.
+    </Note>
+  </Tab>
+
+  <Tab title=".seospider">
+    `.seospider` crawls are converted into a DB-backed workflow at load time. The default path runs: Screaming Frog CLI load → Derby source → DuckDB analysis cache.
+
+    ```python
+    from screamingfrog import Crawl
+
+    # Default: CLI load → Derby → DuckDB cache
+    crawl = Crawl.load("./crawl.seospider")
+
+    # Disable .dbseospider materialization (Derby only, no zip archive)
+    crawl = Crawl.load(
+        "./crawl.seospider",
+        materialize_dbseospider=False,
+    )
+
+    # Reuse an existing .dbseospider instead of overwriting it
+    crawl = Crawl.load(
+        "./crawl.seospider",
+        dbseospider_overwrite=False,
+    )
+
+    # CSV backend: CLI export only, no Derby
+    crawl = Crawl.load(
+        "./crawl.seospider",
+        seospider_backend="csv",
+        export_dir="./exports",
+        export_tabs=["Internal:All", "External:All", "Response Codes:All"],
+    )
+
+    # Kitchen-sink export profile (all tabs)
+    crawl = Crawl.load(
+        "./crawl.seospider",
+        seospider_backend="csv",
+        export_dir="./exports_kitchen",
+        export_profile="kitchen_sink",
+    )
+
+    # Named loader
+    crawl = Crawl.from_seospider(
+        "./crawl.seospider",
+        backend="duckdb",
+        materialize_dbseospider=True,
+    )
+    ```
+
+    <Warning>
+      `.seospider` conversion requires a local Screaming Frog CLI install. Set `SCREAMINGFROG_CLI` if the executable is not in a standard install path.
+    </Warning>
+  </Tab>
+
+  <Tab title="DB crawl ID">
+    DB crawl IDs are UUID folder names inside Screaming Frog's `ProjectInstanceData` directory. Pass the UUID as the path with `source_type="db_id"`.
+
+    ```python
+    from screamingfrog import Crawl
+
+    # Default: Derby source, DuckDB analysis cache
+    crawl = Crawl.load("138edb21-61d0-41cd-9e9b-725b592a471c", source_type="db_id")
+
+    # Export and load a DuckDB analytics cache directly
+    crawl = Crawl.load(
+        "138edb21-61d0-41cd-9e9b-725b592a471c",
+        source_type="db_id",
+        db_id_backend="duckdb",
+        duckdb_path="./crawl.duckdb",
+        duckdb_tabs="all",
+    )
+
+    # Force CSV export backend
+    crawl = Crawl.load(
+        "138edb21-61d0-41cd-9e9b-725b592a471c",
+        source_type="db_id",
+        db_id_backend="csv",
+        export_dir="./exports",
+    )
+
+    # Named loader
+    crawl = Crawl.from_db_id(
+        "138edb21-61d0-41cd-9e9b-725b592a471c",
+        backend="duckdb",
+        duckdb_path="./crawl.duckdb",
+    )
+    ```
+  </Tab>
+</Tabs>
+
+## Discovering DB crawls
+
+Use `list_crawls()` to enumerate DB-mode crawls in your local `ProjectInstanceData` directory without opening Derby or starting Java.
+
+```python
+from screamingfrog import Crawl, list_crawls
+
+for info in list_crawls():
+    print(info.db_id, info.url, info.urls_crawled, info.modified)
+
+# Load the most recent crawl
+latest = list_crawls()[0]
+crawl = Crawl.load(latest.db_id, source_type="db_id")
+```
+
+Each `CrawlInfo` object exposes:
+
+| Field | Type | Description |
+|---|---|---|
+| `db_id` | `str` | Crawl UUID folder name |
+| `url` | `str` | Crawl start URL |
+| `urls_crawled` | `int` | Number of crawled URLs |
+| `percent_complete` | `float` | Crawl completion percentage |
+| `modified` | `datetime` | Last-modified timestamp (UTC) |
+| `path` | `Path` | Absolute path to the crawl folder |
+
+`list_crawls(project_root=...)` accepts a custom `ProjectInstanceData` root if your Screaming Frog data directory is in a non-standard location.
+
+## Loader options reference
+
+### Backend selection
+
+| Parameter | Values | Applies to |
+|---|---|---|
+| `seospider_backend` | `"duckdb"` (default) \| `"derby"` \| `"csv"` | `.seospider` loads |
+| `dbseospider_backend` | `"duckdb"` (default) \| `"derby"` | `.dbseospider` loads |
+| `db_id_backend` | `"duckdb"` (default) \| `"derby"` \| `"csv"` | DB crawl ID loads |
+
+### .dbseospider materialization
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `materialize_dbseospider` | `True` | Creates a `.dbseospider` archive next to the `.seospider` file |
+| `dbseospider_overwrite` | `True` | Overwrites an existing `.dbseospider` cache on each load |
+| `dbseospider_path` | sibling path | Custom output path for the `.dbseospider` archive |
+
+Set `materialize_dbseospider=False` to avoid creating the zip archive. Set `dbseospider_overwrite=False` to reuse an existing `.dbseospider` without rebuilding it.
+
+### CSV fallback
+
+Derby-backed loads fall back to CSV exports automatically for missing columns or GUI filters.
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `csv_fallback` | `True` | Enables Derby + CSV hybrid mode |
+| `csv_fallback_profile` | `"kitchen_sink"` | Export profile used for fallback exports |
+| `csv_fallback_cache_dir` | sibling to crawl | Directory where fallback CSV exports are cached |
+
+Set `csv_fallback=False` to run pure Derby without any CLI export fallback.
+
+### CLI and export options
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `SCREAMINGFROG_CLI` env var | standard install paths | Override the CLI executable path |
+| `export_tabs` | `["Internal:All"]` | Tabs to export when using CSV mode |
+| `export_profile` | `None` | Use `"kitchen_sink"` to export all 628 tabs |
+| `export_dir` | next to crawl | Directory for CLI exports |
+| `ensure_db_mode` | `True` | Temporarily sets `storage.mode=DB` in `spider.config` during `.seospider` conversion |
+
+### DuckDB options
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `duckdb_path` | sibling `.duckdb` | Path for the DuckDB analytics cache |
+| `duckdb_tabs` | `None` | Set to `"all"` to materialize every mapped tab |
+| `duckdb_if_exists` | `"auto"` | `"auto"` rebuilds only when Derby source changed; `"replace"` always rebuilds |
+| `duckdb_namespace` | `None` | Namespace key for multi-crawl DuckDB files |
+
+## Named loader methods
+
+Each auto-detected path through `Crawl.load()` has a corresponding named class method:
+
+| Method | Source type |
+|---|---|
+| `Crawl.from_exports(export_dir)` | CSV exports directory |
+| `Crawl.from_database(db_path)` | SQLite `.db` |
+| `Crawl.from_duckdb(db_path, namespace=None)` | DuckDB `.duckdb` |
+| `Crawl.from_derby(db_path, ...)` | Derby `.dbseospider` or Derby directory |
+| `Crawl.from_seospider(crawl_path, ...)` | `.seospider` crawl |
+| `Crawl.from_db_id(crawl_id, ...)` | DB crawl ID (UUID) |
+
+All named methods accept the same keyword arguments as `Crawl.load()` for their respective source type.
+
+## Derby vs DuckDB defaults
+
+Derby is the crawl source-of-truth. DuckDB is the default analysis engine for all DB-backed workflows.
+
+- `.dbseospider`, `.seospider` conversions, and DB crawl ID loads all default to DuckDB-backed analysis.
+- The first load creates a small sidecar DuckDB cache. Derby stays prewarmed as the lazy source backend.
+- Heavy relations (full `internal_all`, `all_inlinks`) are only materialised when you request them.
+- Subsequent loads in the same Python process reuse the cached Derby backend for the same crawl fingerprint.
+- The DuckDB cache rebuilds automatically when the Derby source changes (`duckdb_if_exists="auto"`).
+
+To stay on Derby without a DuckDB promotion, pass the appropriate `*_backend="derby"` keyword:
+
+```python
+crawl = Crawl.load("./crawl.dbseospider", dbseospider_backend="derby", csv_fallback=False)
+```

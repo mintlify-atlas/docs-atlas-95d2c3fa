@@ -1,0 +1,462 @@
+---
+title: "Config Module"
+description: "Reference for screamingfrog.config — config patching classes and export profile helpers for .seospiderconfig files."
+keywords: ["ConfigPatches", "CustomSearch", "CustomJavaScript", "ExportProfile", "get_export_profile", "write_seospider_config", "seospiderconfig", "config patches"]
+---
+
+The `screamingfrog.config` module provides tools for building patch payloads for `.seospiderconfig` files and for querying bundled export profiles.
+
+```python
+from screamingfrog.config import ConfigPatches, CustomSearch, CustomJavaScript
+
+# Or import frequently-used names via the top-level package
+from screamingfrog import ConfigPatches, CustomSearch, write_seospider_config
+```
+
+See [Config patches](/guides/config-patches) for a step-by-step usage guide.
+
+---
+
+## `ConfigPatches`
+
+Builder class for constructing a config patch payload. All mutating methods return `self` for chaining. The final payload is serialised with `.to_dict()` or `.to_json()` and applied to a template config file via [`write_seospider_config()`](#write_seospider_config).
+
+```python
+from screamingfrog import ConfigPatches, CustomSearch, CustomJavaScript
+
+patches = (
+    ConfigPatches()
+    .set("mCrawlConfig.mRenderingMode", "JAVASCRIPT")
+    .set("mCrawlConfig.mMaxUrls", 5000)
+    .add_custom_search(CustomSearch(name="Filter 1", query=".*", data_type="REGEX"))
+    .add_custom_javascript(
+        CustomJavaScript(name="Extractor 1", javascript="return document.title;")
+    )
+)
+
+print(patches.to_json())
+```
+
+### `.set()`
+
+Set a scalar config key to a value. Uses dot-separated paths that map to the Java `ConfigBuilder` property tree.
+
+```python
+.set(path, value) -> ConfigPatches
+```
+
+<ParamField path="path" type="string" required>
+  Dot-separated config key path (e.g. `"mCrawlConfig.mMaxUrls"`).
+</ParamField>
+
+<ParamField path="value" type="any" required>
+  Value to set. Scalars (strings, integers, booleans) are passed through as-is.
+</ParamField>
+
+---
+
+### `.add_extraction()`
+
+Add a custom extraction rule.
+
+```python
+.add_extraction(
+    name,
+    selector,
+    selector_type="XPATH",
+    extract_mode="TEXT",
+    attribute=None,
+) -> ConfigPatches
+```
+
+<ParamField path="name" type="string" required>
+  Display name for the extraction rule.
+</ParamField>
+
+<ParamField path="selector" type="string" required>
+  Selector expression (XPath, CSS, or regex depending on `selector_type`).
+</ParamField>
+
+<ParamField path="selector_type" type="string" default="XPATH">
+  Selector type. Accepted values: `"XPATH"`, `"CSS"`, `"REGEX"`.
+</ParamField>
+
+<ParamField path="extract_mode" type="string" default="TEXT">
+  Extraction mode. Accepted values: `"TEXT"`, `"HTML"`, `"ATTRIBUTE"`.
+</ParamField>
+
+<ParamField path="attribute" type="string">
+  HTML attribute name. Required when `extract_mode="ATTRIBUTE"`.
+</ParamField>
+
+```python
+patches = (
+    ConfigPatches()
+    .add_extraction("H1 Text", "//h1", selector_type="XPATH", extract_mode="TEXT")
+    .add_extraction("OG Image", "//meta[@property='og:image']", attribute="content", extract_mode="ATTRIBUTE")
+)
+```
+
+---
+
+### `.remove_extraction()`
+
+Remove a named extraction rule from the config.
+
+```python
+.remove_extraction(name) -> ConfigPatches
+```
+
+<ParamField path="name" type="string" required>
+  Name of the extraction rule to remove.
+</ParamField>
+
+---
+
+### `.clear_extractions()`
+
+Remove all extraction rules from the config.
+
+```python
+.clear_extractions() -> ConfigPatches
+```
+
+---
+
+### `.add_custom_search()`
+
+Add a custom search rule. Accepts a [`CustomSearch`](#customsearch) instance.
+
+```python
+.add_custom_search(rule: CustomSearch) -> ConfigPatches
+```
+
+<ParamField path="rule" type="CustomSearch" required>
+  A [`CustomSearch`](#customsearch) dataclass instance.
+</ParamField>
+
+```python
+from screamingfrog import ConfigPatches, CustomSearch
+
+patches = ConfigPatches().add_custom_search(
+    CustomSearch(name="Filter 1", query=".*", data_type="REGEX")
+)
+```
+
+---
+
+### `.remove_custom_search()`
+
+Remove a named custom search rule.
+
+```python
+.remove_custom_search(name) -> ConfigPatches
+```
+
+<ParamField path="name" type="string" required>
+  Name of the custom search rule to remove.
+</ParamField>
+
+---
+
+### `.clear_custom_searches()`
+
+Remove all custom search rules.
+
+```python
+.clear_custom_searches() -> ConfigPatches
+```
+
+---
+
+### `.add_custom_javascript()`
+
+Add a custom JavaScript rule. Accepts a [`CustomJavaScript`](#customjavascript) instance.
+
+```python
+.add_custom_javascript(rule: CustomJavaScript) -> ConfigPatches
+```
+
+<ParamField path="rule" type="CustomJavaScript" required>
+  A [`CustomJavaScript`](#customjavascript) dataclass instance.
+</ParamField>
+
+```python
+from screamingfrog import ConfigPatches, CustomJavaScript
+
+patches = ConfigPatches().add_custom_javascript(
+    CustomJavaScript(name="Extractor 1", javascript="return document.title;")
+)
+```
+
+---
+
+### `.remove_custom_javascript()`
+
+Remove a named custom JavaScript rule.
+
+```python
+.remove_custom_javascript(name) -> ConfigPatches
+```
+
+<ParamField path="name" type="string" required>
+  Name of the custom JavaScript rule to remove.
+</ParamField>
+
+---
+
+### `.clear_custom_javascript()`
+
+Remove all custom JavaScript rules.
+
+```python
+.clear_custom_javascript() -> ConfigPatches
+```
+
+---
+
+### `.to_dict()`
+
+Serialise the patch payload as a Python dict. The structure matches the format expected by `write_seospider_config()`.
+
+```python
+.to_dict() -> dict
+```
+
+```python
+print(patches.to_dict())
+# {
+#   'mCrawlConfig.mMaxUrls': 5000,
+#   'extractions': [...],
+#   'custom_searches': [...],
+#   'custom_javascript': [...],
+# }
+```
+
+---
+
+### `.to_json()`
+
+Serialise the patch payload as a JSON string.
+
+```python
+.to_json(indent=2) -> str
+```
+
+<ParamField path="indent" type="integer" default="2">
+  JSON indentation level.
+</ParamField>
+
+---
+
+## `CustomSearch`
+
+Frozen dataclass representing a single custom search rule.
+
+```python
+from screamingfrog.config import CustomSearch
+
+rule = CustomSearch(
+    name="Filter 1",
+    query=".*",
+    mode="CONTAINS",
+    data_type="REGEX",
+    scope="HTML",
+    case_sensitive=False,
+)
+```
+
+### Fields
+
+<ResponseField name="name" type="string" required>
+  Display name shown in the Screaming Frog UI.
+</ResponseField>
+
+<ResponseField name="query" type="string" required>
+  Search query string or regex pattern.
+</ResponseField>
+
+<ResponseField name="mode" type="string">
+  Match mode. Default: `"CONTAINS"`. Common values: `"CONTAINS"`, `"DOES_NOT_CONTAIN"`, `"REGEX"`.
+</ResponseField>
+
+<ResponseField name="data_type" type="string">
+  Data type for the match. Default: `"TEXT"`. Use `"REGEX"` for regular expressions.
+</ResponseField>
+
+<ResponseField name="scope" type="string">
+  Scope of the search. Default: `"HTML"`. Other values: `"TEXT"`, `"URL"`, `"HEADER"`.
+</ResponseField>
+
+<ResponseField name="case_sensitive" type="boolean">
+  Whether the match is case-sensitive. Default: `false`.
+</ResponseField>
+
+<ResponseField name="xpath" type="string">
+  Optional XPath expression for scoped extraction. Set when scope requires an XPath.
+</ResponseField>
+
+### `.to_op()`
+
+Return the patch operation dict used internally by `ConfigPatches`. You do not normally need to call this directly.
+
+```python
+.to_op() -> dict
+```
+
+---
+
+## `CustomJavaScript`
+
+Frozen dataclass representing a single custom JavaScript extraction rule.
+
+```python
+from screamingfrog.config import CustomJavaScript
+
+rule = CustomJavaScript(
+    name="Extractor 1",
+    javascript="return document.title;",
+    type="EXTRACTION",
+    timeout_secs=10,
+    content_types="text/html",
+)
+```
+
+### Fields
+
+<ResponseField name="name" type="string" required>
+  Display name shown in the Screaming Frog UI.
+</ResponseField>
+
+<ResponseField name="javascript" type="string" required>
+  JavaScript code to execute. Must return the value to extract.
+</ResponseField>
+
+<ResponseField name="type" type="string">
+  Extraction type. Default: `"EXTRACTION"`.
+</ResponseField>
+
+<ResponseField name="timeout_secs" type="integer">
+  Timeout in seconds for JavaScript execution. Default: `10`.
+</ResponseField>
+
+<ResponseField name="content_types" type="string">
+  Comma-separated MIME types on which to run this script. Default: `"text/html"`.
+</ResponseField>
+
+### `.to_op()`
+
+Return the patch operation dict used internally by `ConfigPatches`.
+
+```python
+.to_op() -> dict
+```
+
+---
+
+## `ExportProfile`
+
+Frozen dataclass holding the list of export tabs and bulk exports for a bundled export profile. Returned by [`get_export_profile()`](#get_export_profile).
+
+```python
+from screamingfrog.config import get_export_profile
+
+profile = get_export_profile("kitchen_sink")
+print(len(profile.export_tabs))   # number of tab export names
+print(len(profile.bulk_exports))  # number of bulk export names
+```
+
+### Fields
+
+<ResponseField name="export_tabs" type="string[]" required>
+  List of tab export name strings in the Screaming Frog tab format (e.g. `"Internal:All"`).
+</ResponseField>
+
+<ResponseField name="bulk_exports" type="string[]" required>
+  List of bulk export name strings.
+</ResponseField>
+
+---
+
+## `get_export_profile()`
+
+Load a bundled export profile by name. Currently the only supported profile is `"kitchen_sink"`, which contains all tabs and bulk exports captured from the Screaming Frog UI.
+
+```python
+get_export_profile(name="kitchen_sink") -> ExportProfile
+```
+
+<ParamField path="name" type="string" default="kitchen_sink">
+  Profile name. Only `"kitchen_sink"` is available. Raises `ValueError` for unknown names.
+</ParamField>
+
+```python
+from screamingfrog.config import get_export_profile
+
+profile = get_export_profile("kitchen_sink")
+
+# Pass the profile lists directly to export_crawl or start_crawl
+from screamingfrog import export_crawl
+export_crawl(
+    "./crawl.seospider",
+    "./exports",
+    export_tabs=profile.export_tabs,
+    bulk_exports=profile.bulk_exports,
+)
+```
+
+<Tip>
+  Pass `export_profile="kitchen_sink"` directly to `export_crawl()` or `start_crawl()` instead of loading the profile manually — both functions accept the profile name as a shortcut.
+</Tip>
+
+---
+
+## `write_seospider_config()`
+
+Apply a `ConfigPatches` payload to a template `.seospiderconfig` file and write the result to a new output file. Returns the path to the written config.
+
+```python
+write_seospider_config(
+    template_config,
+    output_config,
+    patches,
+    *,
+    sf_path=None,
+) -> Path
+```
+
+<ParamField path="template_config" type="string" required>
+  Path to the base `.seospiderconfig` file to use as a template.
+</ParamField>
+
+<ParamField path="output_config" type="string" required>
+  Path to write the patched config to.
+</ParamField>
+
+<ParamField path="patches" type="ConfigPatches | dict" required>
+  A `ConfigPatches` instance or a plain dict with the same structure as `ConfigPatches.to_dict()`.
+</ParamField>
+
+<ParamField path="sf_path" type="string">
+  Path to the Screaming Frog install directory. Used by the underlying `sf-config-builder` library to locate config schema files.
+</ParamField>
+
+<Note>
+  `write_seospider_config()` requires the `sf-config-builder` package, which is included in the standard `pip install screamingfrog` install. If you installed without it, add it with `pip install sf-config-builder` or `pip install "screamingfrog[config]"`.
+</Note>
+
+```python
+from screamingfrog import ConfigPatches, write_seospider_config
+
+patches = (
+    ConfigPatches()
+    .set("mCrawlConfig.mMaxUrls", 5000)
+    .set("mCrawlConfig.mRenderingMode", "JAVASCRIPT")
+)
+
+write_seospider_config(
+    "base.seospiderconfig",
+    "alpha.seospiderconfig",
+    patches,
+)
+```
